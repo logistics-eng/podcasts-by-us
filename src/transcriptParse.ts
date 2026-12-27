@@ -22,7 +22,8 @@ export const parseTurns = (body: string): Turn[] => {
   let blank = false;
   for (const raw of body.replace(/\r/g, '').split('\n')) {
     const line = raw.trim();
-    if (!line) { blank = true; continue; }
+    // Separator lines such as "---" are not something anyone says.
+    if (!/[\p{L}\p{N}]/u.test(line)) { blank = true; continue; }
     const m = line.match(LABEL);
     if (m && m[1].split(/\s+/).length <= 4) {
       who = m[1];
@@ -54,6 +55,10 @@ export const pairTurns = (original: Turn[], other: string): [Turn, Turn][] | nul
   const match = [all, sameNames].find(list => list.length === original.length);
   return match ? original.map((t, i) => [t, match[i]]) : null;
 };
+
+// The spoken lines alone, without the header and the vocabulary chart.
+export const dialogueOnly = (transcript: string): string =>
+  splitHeader(transcript.replace(/\r/g, '').replace(/\**\s*VOCABULARY CHART[\s\S]*/i, '')).body.trim();
 
 // Plain text for sending: a blank line between turns, so it reads well in any app.
 export const toShareText = (title: string, transcript: string, vocabulary?: string): string => {

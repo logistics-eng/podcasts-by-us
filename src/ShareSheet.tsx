@@ -1,17 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FileText, Files, Headphones, Loader2, X } from 'lucide-react';
-import { toShareText } from './transcriptParse';
+import { dialogueOnly, toShareText } from './transcriptParse';
+
+export type TextVersion = 'original' | 'translation' | 'translit';
 
 interface Props {
-  podcast: { id: number; title: string; description?: string; level?: string; duration?: number };
+  podcast: { id: number; title: string; description?: string; level?: string; duration?: number; language?: string };
   onClose: () => void;
+  initialVersion?: TextVersion;                            // what is on screen when Send is tapped
+  loaded?: { translation?: string; translit?: string };    // already made on this page
 }
 
-interface Ready {
+interface Saved {
   audio: File | null;
-  transcript: File | null;
-  text: string;
+  transcript: string;
+  vocabulary: string;
+  language: string;
 }
+
+// Translations made while sending, kept until the page is reloaded.
+const made = new Map<string, string>();
+
+const makeVersion = async (version: 'translation' | 'translit', transcript: string, language: string): Promise<string> => {
+  const res = await fetch(version === 'translit' ? '/api/transliterate-arabic' : '/api/translate-hebrew', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: dialogueOnly(transcript), targetLanguage: language === 'italian' ? 'English' : 'Hebrew' }),
+  });
+  const data = await res.json();
+  const text = version === 'translit' ? data.transliterated : data.translated;
+  if (!res.ok || !text) throw new Error(data.error || `Server error ${res.status}`);
+  return text;
+};
 
 const safeName = (title: string) =>
   title.replace(/[^\p{L}\p{M}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'podcast';
@@ -36,35 +56,74 @@ const download = (file: File) => {
 const BUTTON = 'w-full flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm font-bold transition-all disabled:opacity-40';
 const PLAIN = `${BUTTON} border-gray-200 text-gray-700 hover:border-green-400 hover:bg-green-50`;
 
-export default function ShareSheet({ podcast, onClose }: Props) {
-  // The files are built as soon as the sheet opens: phones only allow sharing right after a tap.
-  const [ready, setReady] = useState<Ready | null>(null);
+export default function ShareSheet({ podcast, onClose, initialVersion = 'original', loaded }: Props) {
+  // The files are built before the tap: phones only allow sharing right after a tap.
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const [version, setVersion] = useState<TextVersion>(initialVersion);
+  const [other, setOther] = useState<{ version: TextVersion; text: string } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [versionFailed, setVersionFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [note, setNote] = useState('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let open = true;
-    setReady(null);
+    setSaved(null);
     setFailed(false);
     (async () => {
       try {
         const res = await fetch(`/api/podcasts/${podcast.id}`);
         if (!res.ok) throw new Error(`Server error ${res.status}`);
         const data = await res.json();
-        const text = data.transcript ? toShareText(podcast.title, data.transcript, data.vocabulary) : '';
-        if (open) setReady({
-          text,
+        if (open) setSaved({
           audio: data.audio_data ? audioFile(data.audio_data, podcast.title) : null,
-          // The leading mark makes phones read Hebrew and Arabic as UTF-8.
-          transcript: text ? new File(['\uFEFF' + text], `${safeName(podcast.title)}.txt`, { type: 'text/plain' }) : null,
+          transcript: data.transcript || '',
+          vocabulary: data.vocabulary || '',
+          language: data.language || podcast.language || 'english',
         });
       } catch {
         if (open) setFailed(true);
       }
     })();
     return () => { open = false; };
-  }, [podcast.id, podcast.title]);
+  }, [podcast.id, podcast.title, podcast.language]);
+
+  useEffect(() => {
+    let open = true;
+    setVersionFailed(false);
+    setNote('');
+    if (version === 'original' || !saved?.transcript) return;
+    const key = `${podcast.id}:${version}`;
+    const ready = loaded?.[version] || made.get(key);
+    if (ready) { setOther({ version, text: ready }); return; }
+    setOther(null);
+    makeVersion(version, saved.transcript, saved.language)
+      .then(text => { made.set(key, text); if (open) setOther({ version, text }); })
+      .catch(() => { if (open) setVersionFailed(true); });
+    return () => { open = false; };
+  }, [version, saved, attempt, podcast.id, loaded?.translation, loaded?.translit]);
+
+  const language = saved?.language || podcast.language || 'english';
+  const translationName = language === 'italian' ? 'English' : 'Hebrew';
+  const versions: { id: TextVersion; label: string }[] = [
+    { id: 'original', label: 'Original' },
+    ...(language !== 'hebrew' ? [{ id: 'translation' as const, label: translationName }] : []),
+    ...(language === 'arabic' ? [{ id: 'translit' as const, label: 'Transliteration' }] : []),
+  ];
+  const versionName = version === 'translation' ? translationName : version === 'translit' ? 'transliteration' : '';
+
+  // Never fall back to the original: the chosen text or nothing.
+  const text = useMemo(() => {
+    if (!saved?.transcript) return '';
+    if (version === 'original') return toShareText(podcast.title, saved.transcript, saved.vocabulary);
+    return other?.version === version ? toShareText(podcast.title, dialogueOnly(other.text)) : '';
+  }, [saved, version, other, podcast.title]);
+
+  const transcriptFile = useMemo(() => text
+    // The leading mark makes phones read Hebrew and Arabic as UTF-8.
+    ? new File(['\uFEFF' + text], `${safeName(podcast.title)}${versionName ? `_${versionName}` : ''}.txt`, { type: 'text/plain' })
+    : null, [text, podcast.title, versionName]);
 
   const seconds = podcast.duration || 0;
   const message = [
@@ -93,9 +152,9 @@ export default function ShareSheet({ podcast, onClose }: Props) {
   };
 
   const copy = async () => {
-    if (!ready?.text) return;
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(ready.text);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -103,7 +162,7 @@ export default function ShareSheet({ podcast, onClose }: Props) {
     }
   };
 
-  const both = ready?.audio && ready.transcript ? [ready.audio, ready.transcript] : null;
+  const both = saved?.audio && transcriptFile ? [saved.audio, transcriptFile] : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-4" onClick={onClose}>
@@ -121,21 +180,41 @@ export default function ShareSheet({ podcast, onClose }: Props) {
           <p className="text-sm text-red-600 py-4">Could not load this podcast. Close and try again.</p>
         ) : (
           <>
-            {!ready && (
+            {versions.length > 1 && (
+              <div className="pb-1">
+                <p className="text-xs font-bold text-gray-500 pb-1">Which text?</p>
+                <div className="flex bg-gray-100 rounded-xl p-1">
+                  {versions.map(v => (
+                    <button key={v.id} onClick={() => setVersion(v.id)} aria-pressed={version === v.id} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${version === v.id ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'}`}>{v.label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {!saved && (
               <p className="flex items-center gap-2 text-sm text-gray-500 py-1">
                 <Loader2 size={16} className="animate-spin" /> Getting the files…
+              </p>
+            )}
+            {saved && version !== 'original' && !text && !versionFailed && (
+              <p className="flex items-center gap-2 text-sm text-gray-500 py-1">
+                <Loader2 size={16} className="animate-spin" /> Preparing the {versionName}…
+              </p>
+            )}
+            {versionFailed && (
+              <p className="text-sm text-red-600">
+                Could not prepare the {versionName}. <button className="underline font-bold" onClick={() => setAttempt(n => n + 1)}>Try again</button>
               </p>
             )}
             <button disabled={!both} onClick={() => both && send(both)} className={`${BUTTON} border-green-500 bg-green-500 text-white hover:bg-green-600`}>
               <Files size={18} /> Audio and transcript
             </button>
-            <button disabled={!ready?.audio} onClick={() => ready?.audio && send([ready.audio])} className={PLAIN}>
+            <button disabled={!saved?.audio} onClick={() => saved?.audio && send([saved.audio])} className={PLAIN}>
               <Headphones size={18} /> Audio only
             </button>
-            <button disabled={!ready?.transcript} onClick={() => ready?.transcript && send([ready.transcript])} className={PLAIN}>
+            <button disabled={!transcriptFile} onClick={() => transcriptFile && send([transcriptFile])} className={PLAIN}>
               <FileText size={18} /> Transcript only
             </button>
-            <button disabled={!ready?.text} onClick={copy} className={PLAIN}>
+            <button disabled={!text} onClick={copy} className={PLAIN}>
               {copied ? <Check size={18} /> : <Copy size={18} />} {copied ? 'Copied' : 'Copy transcript text'}
             </button>
           </>

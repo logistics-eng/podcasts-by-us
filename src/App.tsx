@@ -32,6 +32,7 @@ import Transcript from './Transcript';
 import ShareSheet from './ShareSheet';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './arabicNames';
 import { speakerKey, speakerLabels } from './speakerVoices';
+import { dialogueOnly, toShareText } from './transcriptParse';
 
 const FEMALE_NAMES = ['Emma', 'Sophie', 'Maya', 'Claire', 'Rachel', 'Nina', 'Grace', 'Lily', 'Zoe', 'Hannah'];
 const MALE_NAMES = ['James', 'David', 'Marcus', 'Ryan', 'Lucas', 'Noah', 'Ethan', 'Oliver', 'Jack', 'Leo'];
@@ -2029,6 +2030,12 @@ export default function App() {
   const [isGeneratingGrammar, setIsGeneratingGrammar] = useState(false);
   const [isGeneratingWorksheet, setIsGeneratingWorksheet] = useState(false);
   const [selectedPodcast, setSelectedPodcast] = useState<SavedPodcast | null>(null);
+  useEffect(() => {
+    setShowHebrew(false);
+    setHebrewTranscript('');
+    setShowTransliteration(false);
+    setTransliteratedTranscript('');
+  }, [transcript, selectedPodcast?.id, view]);
   const [detailAudioUrl, setDetailAudioUrl] = useState<string | null>(null);
   const [detailIsPlaying, setDetailIsPlaying] = useState(false);
   const [detailCurrentTime, setDetailCurrentTime] = useState(0);
@@ -2629,7 +2636,7 @@ export default function App() {
     if (showHebrew) { setShowHebrew(false); return; }
     if (hebrewTranscript) { setShowHebrew(true); return; }
     const raw = String(overrideTranscript ?? transcript);
-    const textToTranslate = raw.replace(/VOCABULARY CHART[\s\S]*/i, '').trim();
+    const textToTranslate = dialogueOnly(raw);
     console.log('[Hebrew] raw length:', raw.length, 'after strip:', textToTranslate.length, 'preview:', textToTranslate.slice(0, 100));
     if (!textToTranslate) { alert('No transcript to translate.'); return; }
     setIsTranslatingHebrew(true);
@@ -2656,7 +2663,7 @@ export default function App() {
       const res = await fetch('/api/transliterate-arabic', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transcript: overrideTranscript ?? transcript }),
+        body: JSON.stringify({ transcript: dialogueOnly(String(overrideTranscript ?? transcript)) }),
       });
       const data = await res.json();
       if (data.transliterated) { setTransliteratedTranscript(data.transliterated); setShowTransliteration(true); }
@@ -2869,7 +2876,14 @@ export default function App() {
     }
   };
 
-  const copyToClipboard = () => { navigator.clipboard.writeText(transcript); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  // The text as shown on screen: the transliteration or translation when open, otherwise the original.
+  const shownVersion = showTransliteration && transliteratedTranscript ? 'translit' as const
+    : showHebrew && hebrewTranscript ? 'translation' as const
+    : 'original' as const;
+  const shownText = (original: string, title: string) =>
+    shownVersion === 'original' ? original
+      : toShareText(title, dialogueOnly(shownVersion === 'translit' ? transliteratedTranscript : hebrewTranscript));
+  const copyToClipboard = () => { navigator.clipboard.writeText(shownText(transcript, generatedTitle)); setCopied(true); setTimeout(() => setCopied(false), 2000); };
   const copySpeakingPrompt = (text: string) => {
     const done = () => { setSpeakingCopied(true); setTimeout(() => setSpeakingCopied(false), 2000); };
     const fallback = () => {
@@ -3991,7 +4005,7 @@ export default function App() {
               {detailActiveTab === 'transcript' && selectedPodcast.transcript && (
                 <>
                   <button onClick={() => {
-                    const text = selectedPodcast.transcript || '';
+                    const text = shownText(selectedPodcast.transcript || '', selectedPodcast.title);
                     if (navigator.clipboard) {
                       navigator.clipboard.writeText(text).then(() => { setDetailCopied(true); setTimeout(() => setDetailCopied(false), 2000); }).catch(() => {
                         const el = document.createElement('textarea'); el.value = text; document.body.appendChild(el); el.select(); document.execCommand('copy'); document.body.removeChild(el); setDetailCopied(true); setTimeout(() => setDetailCopied(false), 2000);
@@ -4118,7 +4132,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {sharing && <ShareSheet podcast={sharing} onClose={() => setSharing(null)} />}
+          {sharing && <ShareSheet podcast={sharing} onClose={() => setSharing(null)} initialVersion={shownVersion} loaded={{ translation: hebrewTranscript, translit: transliteratedTranscript }} />}
         </main>
       </div>
     );
@@ -4935,8 +4949,8 @@ export default function App() {
                             {copied ? <><Check size={14} />Copied</> : <><Copy size={14} />Copy</>}
                           </button>
                           {transcript && (
-                            <button onClick={() => shareViaWhatsApp(transcript, `transcript-${generatedTitle || 'podcast'}.txt`)} className="flex items-center gap-1.5 text-xs font-bold text-green-700 bg-green-50 hover:bg-green-100 border border-green-200 px-3 py-1.5 rounded-full transition-all">
-                              💬 WhatsApp
+                            <button onClick={() => shareViaWhatsApp(shownText(transcript, generatedTitle), `transcript-${generatedTitle || 'podcast'}${shownVersion === 'original' ? '' : `-${shownVersion === 'translit' ? 'transliteration' : 'translation'}`}.txt`)} className="flex items-center gap-1.5 text-xs font-bold text-green-700 bg-green-50 hover:bg-green-100 border border-green-200 px-3 py-1.5 rounded-full transition-all">
+                              💬 WhatsApp{shownVersion === 'translit' ? ' transliteration' : shownVersion === 'translation' ? ` ${language === 'italian' ? 'English' : 'Hebrew'}` : ''}
                             </button>
                           )}
                           {transcript && (

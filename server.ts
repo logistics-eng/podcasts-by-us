@@ -821,7 +821,7 @@ Create a complete HTML worksheet. Requirements:
       const msg = await anthropic.messages.create({
         model: 'claude-haiku-4-5',
         max_tokens: 8192,
-        messages: [{ role: 'user', content: `Translate the following podcast transcript into ${targetLanguage}. Rules:\n- Translate ALL spoken content into ${targetLanguage}, regardless of what language it is in\n- Keep speaker names exactly as they appear (do not translate names)\n- Keep the same format: one line per speaker with the speaker label\n- Do NOT include vocabulary charts, headers, or metadata — only the dialogue lines\n- Return only the translated dialogue, nothing else\n\nTranscript:\n${transcript}` }],
+        messages: [{ role: 'user', content: `Translate the following podcast transcript into ${targetLanguage}. Rules:\n- Translate ALL spoken content into ${targetLanguage}, regardless of what language it is in\n- Keep speaker names as they are (do not translate names), but when translating into Hebrew write an Arabic-script name in Hebrew letters\n- Keep the same format: one line per speaker with the speaker label\n- Do NOT include vocabulary charts, headers, or metadata — only the dialogue lines\n- Return only the translated dialogue, nothing else\n\nTranscript:\n${transcript}` }],
       });
       const translated = (msg.content[0] as any).text.trim();
       if (!translated) {
@@ -841,8 +841,8 @@ Create a complete HTML worksheet. Requirements:
       const { transcript } = req.body;
       const msg = await anthropic.messages.create({
         model: 'claude-haiku-4-5',
-        max_tokens: 4096,
-        messages: [{ role: 'user', content: `Transliterate the following Arabic podcast transcript into Hebrew letters phonetically, so that Hebrew speakers can read and pronounce the Arabic words using Hebrew characters. Keep the speaker names as-is. Keep the same format with speaker labels on each line. Return only the transliterated transcript in Hebrew letters, nothing else.\n\n${transcript}` }],
+        max_tokens: 8192,
+        messages: [{ role: 'user', content: `Transliterate the following Arabic podcast transcript into Hebrew letters phonetically, so that Hebrew speakers can read and pronounce the Arabic words using Hebrew characters. Write the speaker names in Hebrew letters too. Keep the same format with speaker labels on each line. Return only the transliterated transcript in Hebrew letters, nothing else.\n\n${transcript}` }],
       });
       const transliterated = (msg.content[0] as any).text.trim();
       res.json({ transliterated });
