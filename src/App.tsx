@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import Transcript from './Transcript';
 
 const FEMALE_NAMES = ['Emma', 'Sophie', 'Maya', 'Claire', 'Rachel', 'Nina', 'Grace', 'Lily', 'Zoe', 'Hannah'];
 const MALE_NAMES = ['James', 'David', 'Marcus', 'Ryan', 'Lucas', 'Noah', 'Ethan', 'Oliver', 'Jack', 'Leo'];
@@ -2685,7 +2686,7 @@ export default function App() {
     finally { setIsTranslatingHebrew(false); }
   };
 
-  const handleToggleTransliteration = async () => {
+  const handleToggleTransliteration = async (overrideTranscript?: string) => {
     if (showTransliteration) { setShowTransliteration(false); return; }
     if (transliteratedTranscript) { setShowTransliteration(true); return; }
     setIsTransliterating(true);
@@ -2693,7 +2694,7 @@ export default function App() {
       const res = await fetch('/api/transliterate-arabic', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transcript }),
+        body: JSON.stringify({ transcript: overrideTranscript ?? transcript }),
       });
       const data = await res.json();
       if (data.transliterated) { setTransliteratedTranscript(data.transliterated); setShowTransliteration(true); }
@@ -4019,7 +4020,7 @@ export default function App() {
                     {isTranslatingHebrew ? <><Loader2 size={14} className="animate-spin" /> Translating...</> : <>{showHebrew ? (selectedPodcast.language === 'italian' ? '✕ Hide English' : '✕ Hide Hebrew') : (selectedPodcast.language === 'italian' ? '🇬🇧 English' : '🇮🇱 Hebrew')}</>}
                   </button>
                   {selectedPodcast.language === 'arabic' && (selectedPodcast.level === 'A1' || selectedPodcast.level === 'A2' || selectedPodcast.level === 'B1') && (
-                    <button onClick={handleToggleTransliteration} disabled={isTransliterating} className="flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-full transition-all disabled:opacity-50">
+                    <button onClick={() => handleToggleTransliteration(selectedPodcast.transcript)} disabled={isTransliterating} className="flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-full transition-all disabled:opacity-50">
                       {isTransliterating ? <><Loader2 size={14} className="animate-spin" /> Transliterating...</> : <>{showTransliteration ? '✕ Hide' : '🔤 Transliteration'}</>}
                     </button>
                   )}
@@ -4028,31 +4029,16 @@ export default function App() {
             </div>
             <div className="p-8 overflow-y-auto prose prose-indigo max-w-none">
               {detailActiveTab === 'transcript' ? (
-                showTransliteration && transliteratedTranscript ? (
-                  <div className="grid grid-cols-2 gap-6">
-                    <div>
-                      <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">טרנסליטרציה</p>
-                      <p className="whitespace-pre-wrap leading-relaxed text-gray-700 text-right" dir="rtl">{transliteratedTranscript}</p>
-                    </div>
-                    <div dir="rtl">
-                      <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">عربي</p>
-                      <p className="whitespace-pre-wrap leading-relaxed text-gray-700">{selectedPodcast.transcript}</p>
-                    </div>
-                  </div>
-                ) : showHebrew && hebrewTranscript ? (
-                  <div className="grid grid-cols-2 gap-6">
-                    <div>
-                      <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">Original</p>
-                      <p className="whitespace-pre-wrap leading-relaxed text-gray-700" dir={selectedPodcast.language === 'arabic' ? 'rtl' : undefined}>{selectedPodcast.transcript}</p>
-                    </div>
-                    <div dir={selectedPodcast.language === 'italian' ? undefined : 'rtl'}>
-                      <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">{selectedPodcast.language === 'italian' ? 'English' : 'עברית'}</p>
-                      <p className="whitespace-pre-wrap leading-relaxed text-gray-700">{hebrewTranscript}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="whitespace-pre-wrap leading-relaxed text-gray-700" dir={selectedPodcast.language === 'arabic' ? 'rtl' : undefined}>{selectedPodcast.transcript}</p>
-                )
+                <Transcript
+                  text={selectedPodcast.transcript || ''}
+                  compare={
+                    showTransliteration && transliteratedTranscript
+                      ? { text: transliteratedTranscript, label: 'טרנסליטרציה', originalLabel: 'عربي', first: true }
+                      : showHebrew && hebrewTranscript
+                        ? { text: hebrewTranscript, label: selectedPodcast.language === 'italian' ? 'English' : 'עברית', originalLabel: 'Original' }
+                        : undefined
+                  }
+                />
               ) : detailActiveTab === 'grammar' ? (
                 <div className="grid gap-4">
                   {(selectedPodcast.grammar_tips || []).map((tip, idx) => (
@@ -4936,7 +4922,7 @@ export default function App() {
                             </button>
                           )}
                           {language === 'arabic' && (level === 'A1' || level === 'A2' || level === 'B1') && transcript && (
-                            <button onClick={handleToggleTransliteration} disabled={isTransliterating} className="flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-full transition-all disabled:opacity-50">
+                            <button onClick={() => handleToggleTransliteration()} disabled={isTransliterating} className="flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-full transition-all disabled:opacity-50">
                               {isTransliterating ? <><Loader2 size={14} className="animate-spin" /> Transliterating...</> : <>{showTransliteration ? '✕ Hide' : '🔤 Transliteration'}</>}
                             </button>
                           )}
@@ -4970,49 +4956,17 @@ export default function App() {
                           </div>
                         </div>
                       ) : activeTab === 'transcript' ? (
-                        (() => {
-                          const parts = transcript.split('\n\n\n');
-                          const hasHeader = parts.length >= 2;
-                          const header = hasHeader ? parts[0] : '';
-                          const body = hasHeader ? parts.slice(1).join('\n\n\n') : transcript;
-                          return (
-                            <div>
-                              {hasHeader && (
-                                <div className="mb-4 pb-3 border-b border-indigo-100">
-                                  {header.split('\n').map((line, i) => (
-                                    <p key={i} className="font-bold text-indigo-700 leading-snug">{line}</p>
-                                  ))}
-                                  {generatedTitleEn && <p className="text-sm text-gray-400 mt-1">{generatedTitleEn}</p>}
-                                </div>
-                              )}
-                              {showTransliteration && transliteratedTranscript ? (
-                                <div className="grid grid-cols-2 gap-6">
-                                  <div>
-                                    <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">טרנסליטרציה</p>
-                                    <p className="whitespace-pre-wrap leading-relaxed text-gray-700 text-right" dir="rtl">{transliteratedTranscript}</p>
-                                  </div>
-                                  <div dir="rtl">
-                                    <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">عربي</p>
-                                    <p className="whitespace-pre-wrap leading-relaxed text-gray-700">{body}</p>
-                                  </div>
-                                </div>
-                              ) : showHebrew && hebrewTranscript ? (
-                                <div className="grid grid-cols-2 gap-6">
-                                  <div>
-                                    <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">Original</p>
-                                    <p className="whitespace-pre-wrap leading-relaxed text-gray-700" dir={language === 'arabic' ? 'rtl' : undefined}>{body}</p>
-                                  </div>
-                                  <div dir={language === 'italian' ? undefined : 'rtl'}>
-                                    <p className="text-xs font-bold text-gray-400 mb-3 uppercase tracking-wide">{language === 'italian' ? 'English' : 'עברית'}</p>
-                                    <p className="whitespace-pre-wrap leading-relaxed text-gray-700">{hebrewTranscript}</p>
-                                  </div>
-                                </div>
-                              ) : (
-                                <p className="whitespace-pre-wrap leading-relaxed text-gray-700" dir={language === 'arabic' ? 'rtl' : undefined}>{body}</p>
-                              )}
-                            </div>
-                          );
-                        })()
+                        <Transcript
+                          text={transcript}
+                          titleEn={generatedTitleEn}
+                          compare={
+                            showTransliteration && transliteratedTranscript
+                              ? { text: transliteratedTranscript, label: 'טרנסליטרציה', originalLabel: 'عربي', first: true }
+                              : showHebrew && hebrewTranscript
+                                ? { text: hebrewTranscript, label: language === 'italian' ? 'English' : 'עברית', originalLabel: 'Original' }
+                                : undefined
+                          }
+                        />
                       ) : activeTab === 'vocabulary' ? (
                         <div className="space-y-4">
                           <h4 className="text-gray-900 font-bold mb-4">Vocabulary & Idioms</h4>
