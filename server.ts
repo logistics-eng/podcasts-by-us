@@ -177,7 +177,7 @@ const splitForOpenAi = (text: string, max = 4000): string[] => {
 };
 
 // Everything the app writes in Arabic is the spoken language, never the formal one
-const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, written the way people say it (for example هلق، بدي، شو، ليش، هيك، منيح، تنين، تلاتة), never Modern Standard (formal) Arabic. This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
+const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, written the way people say it (for example هلق، بدي، شو، ليش، هيك، منيح، تنين، تلاتة), never Modern Standard (formal) Arabic (for "yes" say إيه, not نعم). This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
 
 // Arabic speech (podcasts and read-aloud) with native voices
 const arabicAudio = async (text: string, male: boolean, rate: number, engines: Set<ArabicEngine>): Promise<Buffer> => {

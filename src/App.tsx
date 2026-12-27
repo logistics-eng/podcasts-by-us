@@ -4768,6 +4768,7 @@ export default function App() {
                   <div className="space-y-2">
                     <label className="text-sm font-bold text-gray-800">Paste your script</label>
                     <textarea
+                      dir={language === 'arabic' ? 'rtl' : 'ltr'}
                       placeholder={scriptHostCount === 'two'
                         ? (language === 'arabic'
                             ? "ليلى: أهلا وسهلا فيكن!\nعمر: شكرا ليلى.\nليلى: اليوم رح نحكي عن..."
