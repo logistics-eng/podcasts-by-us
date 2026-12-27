@@ -4801,8 +4801,8 @@ export default function App() {
                             ? setChosenVoices(prev => ({ ...prev, [speakerKey(name)]: value }))
                             : setNarratorVoice(value === 'male' ? 'male' : 'female');
                           return (
-                            <div key={name || 'narrator'} className="flex items-center justify-between gap-2">
-                              <span dir="auto" className="text-sm text-gray-600 truncate">{name || 'Narrator'}</span>
+                            <div key={name || 'narrator'} className="flex flex-wrap items-center justify-between gap-2">
+                              <span dir="auto" className="text-sm text-gray-600 break-all">{name || 'Narrator'}</span>
                               <div className="flex bg-gray-100 rounded-xl p-1 shrink-0">
                                 {name && choice('auto', current, 'Auto', () => set('auto'))}
                                 {choice('female', current, 'Woman', () => set('female'))}

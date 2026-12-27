@@ -630,15 +630,18 @@ ${transcript}`;
     const msg = await anthropic.messages.create({
       model: 'claude-haiku-4-5',
       max_tokens: 500,
+      temperature: 0,
       messages: [{ role: 'user', content: `These labels come before colons in a script: ${JSON.stringify(names)}
-For each one decide whether it is a woman ("female"), a man ("male"), a speaker whose gender nothing shows ("unknown"), or not a speaker at all, such as a heading or a phrase like "Remember" ("not_a_speaker"). Use the name and what the script says, including gendered grammar.
+For each one decide whether it is a woman ("female"), a man ("male"), a speaker whose gender nothing shows ("unknown"), or not a speaker at all, such as a heading or a phrase like "Remember" ("not_a_speaker"). A first name is enough: George is "male" and Emily is "female" even when the script says nothing more. What the script says about a speaker, including gendered grammar, counts above the name. Use "unknown" only for a name used by both women and men, or a label like "Speaker 1", when the script shows nothing.
 Reply with only a JSON object mapping each label exactly as given to one of those four words.
 
 Script:
 ${script.slice(0, 4000)}` }],
     });
     const reply = (msg.content[0] as any).text as string;
-    return JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1));
+    const guesses = JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1));
+    console.log(`Speaker genders guessed: ${JSON.stringify(guesses)}`);
+    return guesses;
   };
 
   const logVoices = (where: string, turns: { speaker: string; gender: Gender }[], language: string, arabic: boolean) => {

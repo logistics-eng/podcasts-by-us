@@ -113,5 +113,5 @@ export const toVoiceTurns = (script: string, genders: Map<string, Gender>, narra
     else if (turns.length) turns[turns.length - 1].text = `${turns[turns.length - 1].text} ${line}`.trim();
     else turns.push({ speaker: '', gender: narrator, text: line });
   }
-  return turns.filter(t => t.text);
+  return turns.filter(t => /[\p{L}\p{N}]/u.test(t.text));
 };
