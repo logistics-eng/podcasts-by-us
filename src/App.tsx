@@ -2861,14 +2861,21 @@ export default function App() {
       const blob = await response.blob();
       const fileName = `Podcast-${generatedTitle.replace(/\s+/g, '-')}.wav`;
       const file = new File([blob], fileName, { type: 'audio/wav' });
-      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], text: lines });
+      // With the Hebrew or transliteration open, that text goes along with the audio.
+      const versionText = shownVersion === 'original' ? '' : shownText(transcript, generatedTitle);
+      const files = versionText
+        ? [file, new File(['\uFEFF' + versionText], `${fileName.slice(0, -4)}_${shownVersion === 'translit' ? 'transliteration' : 'translation'}.txt`, { type: 'text/plain' })]
+        : [file];
+      if (navigator.share && navigator.canShare && navigator.canShare({ files })) {
+        await navigator.share({ files, text: lines });
       } else {
-        const shareUrl = `https://web.whatsapp.com/send?text=${encodeURIComponent(lines)}`;
+        const fallbackText = versionText ? versionText.slice(0, 2000) : lines;
+        const shareUrl = `https://web.whatsapp.com/send?text=${encodeURIComponent(fallbackText)}`;
         window.open(shareUrl, '_blank');
         alert("WhatsApp Desktop requires you to download the file and drag it into the chat.\n\n1. Click Download (↓)\n2. Drag the file into WhatsApp.");
       }
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.name === 'AbortError') return; // closed the share menu
       const shareUrl = `https://wa.me/?text=${encodeURIComponent(`Check out this podcast: ${generatedTitle}! ${window.location.href}`)}`;
       window.open(shareUrl, '_blank');
     } finally {
