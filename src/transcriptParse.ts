@@ -54,3 +54,17 @@ export const pairTurns = (original: Turn[], other: string): [Turn, Turn][] | nul
   const match = [all, sameNames].find(list => list.length === original.length);
   return match ? original.map((t, i) => [t, match[i]]) : null;
 };
+
+// Plain text for sending: a blank line between turns, so it reads well in any app.
+export const toShareText = (title: string, transcript: string, vocabulary?: string): string => {
+  const chartAt = transcript.search(/VOCABULARY CHART/i);
+  const spoken = chartAt < 0 ? transcript : transcript.slice(0, chartAt);
+  const chart = chartAt < 0 ? vocabulary : transcript.slice(chartAt);
+  const { header, body } = splitHeader(spoken);
+  const turns = parseTurns(body).map(t => {
+    const line = t.speaker ? `${t.speaker}: ${t.text}` : t.text;
+    return isRtl(t.text) ? `\u200F${line}` : line; // right-to-left mark
+  });
+  const talk = [header.length ? header.join('\n') : title, turns.join('\n\n')].join('\n\n');
+  return [talk, chart?.trim()].filter(Boolean).join('\n\n---\n\n');
+};
