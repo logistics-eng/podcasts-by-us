@@ -30,6 +30,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import Transcript from './Transcript';
 import ShareSheet from './ShareSheet';
+import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './arabicNames';
 
 const FEMALE_NAMES = ['Emma', 'Sophie', 'Maya', 'Claire', 'Rachel', 'Nina', 'Grace', 'Lily', 'Zoe', 'Hannah'];
 const MALE_NAMES = ['James', 'David', 'Marcus', 'Ryan', 'Lucas', 'Noah', 'Ethan', 'Oliver', 'Jack', 'Leo'];
@@ -2669,8 +2670,6 @@ export default function App() {
 
     const TURKISH_FEMALE = ['Elif', 'Zeynep', 'Ayşe', 'Fatma', 'Merve'];
     const TURKISH_MALE = ['Mehmet', 'Ahmet', 'Mustafa', 'Emre', 'Burak'];
-    const ARABIC_FEMALE = ['Layla', 'Nour', 'Rima', 'Hana', 'Dina'];
-    const ARABIC_MALE = ['Omar', 'Karim', 'Tariq', 'Ziad', 'Hassan'];
     const FRENCH_FEMALE = ['Camille', 'Chloé', 'Léa', 'Marie', 'Julie'];
     const FRENCH_MALE = ['Lucas', 'Hugo', 'Théo', 'Antoine', 'Maxime'];
     const ITALIAN_FEMALE = ['Giulia', 'Francesca', 'Sofia', 'Chiara', 'Valentina'];
@@ -2679,8 +2678,8 @@ export default function App() {
     const SPANISH_MALE = spanishDialect === 'argentina' ? ['Matías', 'Santiago', 'Nicolás', 'Tomás', 'Facundo'] : ['Alejandro', 'Carlos', 'Miguel', 'Javier', 'Pablo'];
     const HEBREW_FEMALE = ['נועה', 'מיה', 'שירה', 'תמר'];
     const HEBREW_MALE = ['עומר', 'יואב', 'טל', 'איתן'];
-    const femalePool = language === 'turkish' ? TURKISH_FEMALE : language === 'arabic' ? ARABIC_FEMALE : language === 'french' ? FRENCH_FEMALE : language === 'spanish' ? SPANISH_FEMALE : language === 'italian' ? ITALIAN_FEMALE : language === 'hebrew' ? HEBREW_FEMALE : FEMALE_NAMES;
-    const malePool = language === 'turkish' ? TURKISH_MALE : language === 'arabic' ? ARABIC_MALE : language === 'french' ? FRENCH_MALE : language === 'spanish' ? SPANISH_MALE : language === 'italian' ? ITALIAN_MALE : language === 'hebrew' ? HEBREW_MALE : MALE_NAMES;
+    const femalePool = language === 'turkish' ? TURKISH_FEMALE : language === 'arabic' ? ARABIC_FEMALE_NAMES : language === 'french' ? FRENCH_FEMALE : language === 'spanish' ? SPANISH_FEMALE : language === 'italian' ? ITALIAN_FEMALE : language === 'hebrew' ? HEBREW_FEMALE : FEMALE_NAMES;
+    const malePool = language === 'turkish' ? TURKISH_MALE : language === 'arabic' ? ARABIC_MALE_NAMES : language === 'french' ? FRENCH_MALE : language === 'spanish' ? SPANISH_MALE : language === 'italian' ? ITALIAN_MALE : language === 'hebrew' ? HEBREW_MALE : MALE_NAMES;
     const names = hostCount === 'two'
       ? { host1: pickRandom(femalePool), host2: pickRandom(malePool) }
       : { host1: pickRandom(femalePool), host2: '' };
@@ -4760,8 +4759,8 @@ export default function App() {
                     {scriptHostCount === 'two' && (
                       <p className="text-[10px] text-gray-400 bg-gray-50 rounded-xl px-3 py-2 leading-relaxed">
                         Format each line with the speaker name:<br />
-                        <span className="font-mono text-indigo-500">Alex: Hello, how are you?</span><br />
-                        <span className="font-mono text-indigo-500">Sam: I'm doing great, thanks!</span>
+                        <span dir="auto" className="font-mono text-indigo-500">{language === 'arabic' ? 'ليلى: مرحبا، كيفك؟' : 'Alex: Hello, how are you?'}</span><br />
+                        <span dir="auto" className="font-mono text-indigo-500">{language === 'arabic' ? 'عمر: منيح، الحمد لله!' : "Sam: I'm doing great, thanks!"}</span>
                       </p>
                     )}
                   </div>
@@ -4770,7 +4769,9 @@ export default function App() {
                     <label className="text-sm font-bold text-gray-800">Paste your script</label>
                     <textarea
                       placeholder={scriptHostCount === 'two'
-                        ? "Alex: Welcome to the show!\nSam: Thanks for having me.\nAlex: Today we're talking about..."
+                        ? (language === 'arabic'
+                            ? "ليلى: أهلا وسهلا فيكن!\nعمر: شكرا ليلى.\nليلى: اليوم رح نحكي عن..."
+                            : "Alex: Welcome to the show!\nSam: Thanks for having me.\nAlex: Today we're talking about...")
                         : "Paste your transcript here..."}
                       className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all min-h-[200px] resize-none font-mono text-sm"
                       value={scriptText}

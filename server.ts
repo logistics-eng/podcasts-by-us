@@ -8,6 +8,7 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speakArabic } from './arabicTts';
+import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES, arabicMaleLabel } from './src/arabicNames';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -367,8 +368,8 @@ async function startServer() {
         spanishDialect,
       } = req.body;
 
-      const defaultHost1 = language === 'turkish' ? 'Elif' : language === 'spanish' && spanishDialect === 'argentina' ? 'Valentina' : language === 'spanish' ? 'Isabel' : language === 'french' ? 'Camille' : language === 'arabic' ? 'Layla' : language === 'italian' ? 'Giulia' : language === 'dutch' ? 'Fleur' : language === 'hebrew' ? 'נועה' : 'Alex';
-      const defaultHost2 = language === 'turkish' ? 'Mehmet' : language === 'spanish' && spanishDialect === 'argentina' ? 'Matías' : language === 'spanish' ? 'Alejandro' : language === 'french' ? 'Lucas' : language === 'arabic' ? 'Omar' : language === 'italian' ? 'Marco' : language === 'dutch' ? 'Joost' : language === 'hebrew' ? 'עומר' : 'Sam';
+      const defaultHost1 = language === 'turkish' ? 'Elif' : language === 'spanish' && spanishDialect === 'argentina' ? 'Valentina' : language === 'spanish' ? 'Isabel' : language === 'french' ? 'Camille' : language === 'arabic' ? ARABIC_FEMALE_NAMES[0] : language === 'italian' ? 'Giulia' : language === 'dutch' ? 'Fleur' : language === 'hebrew' ? 'נועה' : 'Alex';
+      const defaultHost2 = language === 'turkish' ? 'Mehmet' : language === 'spanish' && spanishDialect === 'argentina' ? 'Matías' : language === 'spanish' ? 'Alejandro' : language === 'french' ? 'Lucas' : language === 'arabic' ? ARABIC_MALE_NAMES[0] : language === 'italian' ? 'Marco' : language === 'dutch' ? 'Joost' : language === 'hebrew' ? 'עומר' : 'Sam';
       const host1 = speakerNames?.host1 || defaultHost1;
       const host2 = speakerNames?.host2 || defaultHost2;
 
@@ -488,7 +489,7 @@ Keep the conversation natural and engaging. Do not include any stage directions 
         : language === 'french'
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in French. All dialogue, vocabulary chart, and content must be in French.'
         : language === 'arabic'
-        ? userPrompt + `\n\nIMPORTANT: Write the ENTIRE podcast script in spoken Lebanese Arabic. All dialogue, vocabulary chart, and content must be in Arabic. ${SPOKEN_ARABIC}`
+        ? userPrompt + `\n\nIMPORTANT: Write the ENTIRE podcast script in spoken Lebanese Arabic. All dialogue, vocabulary chart, and content must be in Arabic. ${SPOKEN_ARABIC} Write the speakers' names exactly as given above, in the line labels and whenever they are mentioned. Give any invented person an Arab name, but never rename real people.`
         : language === 'turkish'
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in Turkish (Istanbul dialect). All dialogue, vocabulary chart, and content must be in Turkish.'
         : language === 'italian'
@@ -643,10 +644,13 @@ ${transcript}`;
       };
 
       const knownSpeakers = [host1Name, host2Name].filter(Boolean);
+      // Arabic names say who is the man, whichever of the two speaks first
+      const arabicMale = language === 'arabic' ? arabicMaleLabel(scriptSpeakers) : null;
       // Single narrator: always female voice (consistent, no flipping).
       // Two narrators: host1=female, host2=male — matched by name, never by fallback.
       const isMale = (speaker: string) => {
         if (hostCount !== 'two') return false;
+        if (arabicMale) return speaker.trim() === arabicMale;
         // Arabic scripts may write the speaker labels in Arabic, so no label matches the English names
         if (language === 'arabic' && !scriptSpeakers.includes(host1Name) && !scriptSpeakers.includes(host2Name)) {
           return speaker.trim() === scriptSpeakers[1];
