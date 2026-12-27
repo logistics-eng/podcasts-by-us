@@ -7,6 +7,7 @@ import OpenAI from 'openai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import dotenv from 'dotenv';
 import pg from 'pg';
+import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speakArabic } from './arabicTts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -172,6 +173,23 @@ const splitForOpenAi = (text: string, max = 4000): string[] => {
   }
   if (cur) out.push(cur);
   return out.flatMap(c => c.length > max ? c.match(new RegExp(`.{1,${max}}`, 'gs')) || [] : [c]);
+};
+
+// Arabic speech (podcasts and read-aloud) with native voices
+const arabicAudio = async (text: string, male: boolean, rate: number, engines: Set<ArabicEngine>): Promise<Buffer> => {
+  const parts: Buffer[] = [];
+  for (const chunk of splitForOpenAi(text, 1500)) {
+    const { audio, engine } = await speakArabic(chunk, male, rate, fn => ttsWithRetry(fn, 3));
+    engines.add(engine);
+    parts.push(audio);
+  }
+  return Buffer.concat(parts);
+};
+
+const logArabic = (engines: Set<ArabicEngine>, chars: number, note: string) => {
+  const azure = engines.has('azure');
+  console.log(`Arabic audio: ${[...engines].join('+')} (${ARABIC_VOICES.female}, ${ARABIC_VOICES.male}), ${chars} chars, ${note}`);
+  logUsage(azure ? 'azure' : 'microsoft', azure ? 'azure-tts' : 'edge-tts', chars, 0, note);
 };
 
 const ai = new GoogleGenAI({
@@ -615,6 +633,10 @@ ${transcript}`;
       // Two narrators: host1=female, host2=male — matched by name, never by fallback.
       const isMale = (speaker: string) => {
         if (hostCount !== 'two') return false;
+        // Arabic scripts may write the speaker labels in Arabic, so no label matches the English names
+        if (language === 'arabic' && !scriptSpeakers.includes(host1Name) && !scriptSpeakers.includes(host2Name)) {
+          return speaker.trim() === scriptSpeakers[1];
+        }
         return knownSpeakers.length >= 2
           ? speaker.trim() === host2Name.trim()
           : false;
@@ -630,25 +652,6 @@ ${transcript}`;
       ];
       const fixPronunciation = (t: string) =>
         PRONUNCIATION_FIXES.reduce((s, [re, rep]) => s.replace(re, rep), t);
-
-      const azureTtsLine = async (male: boolean, text: string): Promise<Buffer> => {
-        const voice = language === 'arabic'
-          ? (male ? 'ar-SY-LaithNeural' : 'ar-SY-AmanyNeural')
-          : (male ? 'he-IL-AvriNeural'  : 'he-IL-HilaNeural');
-        const ssml = `<speak version='1.0' xml:lang='${language === 'arabic' ? 'ar-SY' : 'he-IL'}'><voice name='${voice}'><prosody rate='${Math.round((rate - 1) * 100)}%'>${text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</prosody></voice></speak>`;
-        const region = process.env.AZURE_SPEECH_REGION || 'eastus';
-        const resp = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-          method: 'POST',
-          headers: {
-            'Ocp-Apim-Subscription-Key': process.env.AZURE_SPEECH_KEY!,
-            'Content-Type': 'application/ssml+xml',
-            'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
-          },
-          body: ssml,
-        });
-        if (!resp.ok) throw new Error(`Azure TTS ${resp.status}: ${await resp.text()}`);
-        return Buffer.from(await resp.arrayBuffer());
-      };
 
       const openaiTtsLine = async (male: boolean, text: string): Promise<Buffer> => {
         const parts: Buffer[] = [];
@@ -684,17 +687,25 @@ ${transcript}`;
         }
       }
 
-      const audioBuffers = await mapLimit(entries, 4, t => openaiTtsLine(t.male, t.text));
+      const arabic = isArabicText(entries.map(e => e.text).join(' '));
+      const engines = new Set<ArabicEngine>();
+      const audioBuffers = await mapLimit(entries, 4, t =>
+        arabic ? arabicAudio(t.text, t.male, rate, engines) : openaiTtsLine(t.male, t.text)
+      );
       const totalChars = entries.reduce((s, e) => s + e.text.length, 0);
-      logUsage('openai', 'openai-tts-1', totalChars, 0, `lang:${language}`);
+      if (arabic) logArabic(engines, totalChars, `lang:${language}`);
+      else logUsage('openai', 'openai-tts-1', totalChars, 0, `lang:${language}`);
 
       const combined = Buffer.concat(audioBuffers);
-      res.set('X-TTS-Engine', 'openai');
-      res.json({ base64Pcm: combined.toString('base64'), mimeType: 'audio/mpeg', engine: 'openai' });
+      const engine = arabic ? [...engines].join('+') : 'openai';
+      res.set('X-TTS-Engine', engine);
+      res.json({ base64Pcm: combined.toString('base64'), mimeType: 'audio/mpeg', engine });
     } catch (error: any) {
       console.error('Audio generation failed:', error?.message || error);
       const msg = error?.message || String(error);
-      if (/Edge TTS|WebSocket|throttl|rate.?limit/i.test(msg)) {
+      if (error instanceof ArabicVoiceError) {
+        res.status(503).json({ error: 'The Arabic voice is unavailable right now. Please try again in a minute.' });
+      } else if (/Edge TTS|WebSocket|throttl|rate.?limit/i.test(msg)) {
         res.status(503).json({ error: 'The audio service is busy right now. Please try again in a minute.' });
       } else {
         res.status(503).json({ error: 'Audio generation failed. Please try again.' });
@@ -853,6 +864,12 @@ Create a complete HTML worksheet. Requirements:
 
   // Shared TTS helper for read-aloud endpoints
   const readAloudTts = async (text: string, lang: string): Promise<Buffer> => {
+    if (isArabicText(text)) {
+      const engines = new Set<ArabicEngine>();
+      const audio = await arabicAudio(text, false, 1, engines);
+      logArabic(engines, text.length, `read-aloud:${lang}`);
+      return audio;
+    }
     const oaiVoice = lang === 'english' ? 'alloy' : 'shimmer';
     const chunks: Buffer[] = [];
     for (const chunk of splitForOpenAi(text)) {
