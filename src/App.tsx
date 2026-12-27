@@ -2010,6 +2010,7 @@ export default function App() {
   const [filterTopic, setFilterTopic] = useState<string>('All');
   const [filterLevel, setFilterLevel] = useState<string>('All');
   const [libraryLanguage, setLibraryLanguage] = useState<string>('all');
+  const [librarySearch, setLibrarySearch] = useState('');
   const [sharing, setSharing] = useState<SavedPodcast | null>(null);
 
   // Library state
@@ -2920,7 +2921,12 @@ export default function App() {
   };
 
   const languageOf = (p: SavedPodcast) => p.language || 'english';
+  const searchWords = librarySearch.toLowerCase().split(/\s+/).filter(Boolean);
+  const filtersOn = searchWords.length > 0 || libraryLanguage !== 'all' || filterTopic !== 'All' || filterLevel !== 'All';
+  const clearFilters = () => { setLibrarySearch(''); setLibraryLanguage('all'); setFilterTopic('All'); setFilterLevel('All'); };
   const filteredLibrary = library.filter(p => {
+    const about = `${p.title} ${p.description ?? ''} ${p.topic ?? ''}`.toLowerCase();
+    if (!searchWords.every(w => about.includes(w))) return false;
     if (libraryLanguage !== 'all' && languageOf(p) !== libraryLanguage) return false;
     if (filterTopic !== 'All' && p.topic !== filterTopic) return false;
     if (filterLevel !== 'All' && p.level !== filterLevel) return false;
@@ -3746,6 +3752,17 @@ export default function App() {
             <div className="space-y-4">
               {library.length > 0 && (
                 <>
+                  <div className="relative">
+                    <input
+                      type="search"
+                      dir="auto"
+                      value={librarySearch}
+                      onChange={e => setLibrarySearch(e.target.value)}
+                      placeholder="Search by topic, e.g. Syria or food"
+                      aria-label="Search the library"
+                      className="w-full px-4 py-3 rounded-2xl border border-gray-200 bg-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300"
+                    />
+                  </div>
                   {/* Topic filters */}
                   <div className="flex gap-2 flex-wrap">
                     {['All','World Events & Politics','Business & Economy','Science & Technology','Health & Psychology','Education & Culture','Travel & Places','Role Play'].map(t => (
@@ -3758,6 +3775,12 @@ export default function App() {
                       <button key={l} onClick={() => setFilterLevel(l)} className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${filterLevel === l ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:border-indigo-300 hover:text-indigo-600'}`}>{l}</button>
                     ))}
                   </div>
+                  {filtersOn && (
+                    <p className="text-xs text-gray-500">
+                      Showing {filteredLibrary.length} of {library.length}
+                      <button onClick={clearFilters} className="ml-2 font-bold text-indigo-600 hover:underline">Clear filters</button>
+                    </p>
+                  )}
                 </>
               )}
               {library.length === 0 ? (
@@ -3767,7 +3790,7 @@ export default function App() {
                   <p className="text-sm">Generate a podcast and click Save</p>
                 </div>
               ) : filteredLibrary.length === 0 ? (
-                <p className="text-center text-gray-400 text-sm py-8">No podcasts match the selected filters.</p>
+                <p className="text-center text-gray-400 text-sm py-8">No podcasts match your search and filters.</p>
               ) : (
               <div className="space-y-3">
               {filteredLibrary.map(podcast => (
