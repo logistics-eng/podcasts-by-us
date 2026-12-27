@@ -175,6 +175,9 @@ const splitForOpenAi = (text: string, max = 4000): string[] => {
   return out.flatMap(c => c.length > max ? c.match(new RegExp(`.{1,${max}}`, 'gs')) || [] : [c]);
 };
 
+// Everything the app writes in Arabic is the spoken language, never the formal one
+const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, written the way people say it (for example هلق، بدي، شو، ليش، هيك، منيح، تنين، تلاتة), never Modern Standard (formal) Arabic. This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
+
 // Arabic speech (podcasts and read-aloud) with native voices
 const arabicAudio = async (text: string, male: boolean, rate: number, engines: Set<ArabicEngine>): Promise<Buffer> => {
   const parts: Buffer[] = [];
@@ -253,11 +256,21 @@ async function startServer() {
     }
   });
 
+  // Podcasts saved before the language was recorded all read as English
+  const languageFromText = (saved: string | null, sample: string | null) => {
+    if (saved && saved !== 'english') return saved;
+    const count = (re: RegExp) => sample?.match(re)?.length ?? 0;
+    const latin = count(/[A-Za-z]/g);
+    if (count(/[\u0620-\u064A]/g) > latin) return 'arabic';
+    if (count(/[\u05D0-\u05EA]/g) > latin) return 'hebrew';
+    return 'english';
+  };
+
   // List all podcasts
   app.get('/api/podcasts', async (req, res) => {
     try {
-      const result = await pool.query('SELECT id, title, description, level, host_count, speech_speed, duration, created_at, content_mode, topic, worksheet, source_urls, language FROM podcasts ORDER BY created_at DESC');
-      res.json(result.rows);
+      const result = await pool.query('SELECT id, title, description, level, host_count, speech_speed, duration, created_at, content_mode, topic, worksheet, source_urls, language, LEFT(transcript, 3000) AS sample FROM podcasts ORDER BY created_at DESC');
+      res.json(result.rows.map(({ sample, ...row }) => ({ ...row, language: languageFromText(row.language, sample) })));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -283,7 +296,8 @@ async function startServer() {
     try {
       const result = await pool.query('SELECT * FROM podcasts WHERE id = $1', [req.params.id]);
       if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
-      res.json(result.rows[0]);
+      const row = result.rows[0];
+      res.json({ ...row, language: languageFromText(row.language, row.transcript?.slice(0, 3000) ?? null) });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -474,7 +488,7 @@ Keep the conversation natural and engaging. Do not include any stage directions 
         : language === 'french'
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in French. All dialogue, vocabulary chart, and content must be in French.'
         : language === 'arabic'
-        ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in Levantine Arabic dialect. All dialogue, vocabulary chart, and content must be in Arabic.'
+        ? userPrompt + `\n\nIMPORTANT: Write the ENTIRE podcast script in spoken Lebanese Arabic. All dialogue, vocabulary chart, and content must be in Arabic. ${SPOKEN_ARABIC}`
         : language === 'turkish'
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in Turkish (Istanbul dialect). All dialogue, vocabulary chart, and content must be in Turkish.'
         : language === 'italian'
@@ -561,7 +575,7 @@ STRICT RULES:
 - examples must always contain exactly 3 items: one positive, one negative, one question — in that order.
 - highlights must include the auxiliary/main verb words that show the grammar pattern (e.g. for negative present simple: "doesn't"/"don't" AND the main verb; for questions: the auxiliary "do/does/is/are/have" AND the main verb).
 - Return ONLY a raw JSON array, no markdown, no code fences, no extra text.
-${language === 'spanish' ? '- The podcast is in SPANISH. The podcastExample must be a Spanish sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Spanish. Explanations (formula, whenToUse) stay in English.' : language === 'french' ? '- The podcast is in FRENCH. The podcastExample must be a French sentence from the transcript. All 3 example sentences (positive, negative, question) must be in French. Explanations (formula, whenToUse) stay in English.' : language === 'arabic' ? '- The podcast is in ARABIC. The podcastExample must be an Arabic sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Arabic. Explanations (formula, whenToUse) stay in English.' : language === 'turkish' ? '- The podcast is in TURKISH. The podcastExample must be a Turkish sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Turkish. Explanations (formula, whenToUse) stay in English.' : language === 'italian' ? '- The podcast is in ITALIAN. The podcastExample must be an Italian sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Italian. Explanations (formula, whenToUse) stay in English.' : language === 'dutch' ? '- The podcast is in DUTCH. The podcastExample must be a Dutch sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Dutch. Explanations (formula, whenToUse) stay in English.' : language === 'hebrew' ? '- The podcast is in HEBREW. The podcastExample must be a Hebrew sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Hebrew. Explanations (formula, whenToUse) stay in English.' : ''}
+${language === 'spanish' ? '- The podcast is in SPANISH. The podcastExample must be a Spanish sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Spanish. Explanations (formula, whenToUse) stay in English.' : language === 'french' ? '- The podcast is in FRENCH. The podcastExample must be a French sentence from the transcript. All 3 example sentences (positive, negative, question) must be in French. Explanations (formula, whenToUse) stay in English.' : language === 'arabic' ? '- The podcast is in ARABIC. The podcastExample must be an Arabic sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Arabic. Explanations (formula, whenToUse) stay in English. Teach the grammar of spoken Lebanese. ' + SPOKEN_ARABIC : language === 'turkish' ? '- The podcast is in TURKISH. The podcastExample must be a Turkish sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Turkish. Explanations (formula, whenToUse) stay in English.' : language === 'italian' ? '- The podcast is in ITALIAN. The podcastExample must be an Italian sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Italian. Explanations (formula, whenToUse) stay in English.' : language === 'dutch' ? '- The podcast is in DUTCH. The podcastExample must be a Dutch sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Dutch. Explanations (formula, whenToUse) stay in English.' : language === 'hebrew' ? '- The podcast is in HEBREW. The podcastExample must be a Hebrew sentence from the transcript. All 3 example sentences (positive, negative, question) must be in Hebrew. Explanations (formula, whenToUse) stay in English.' : ''}
 
 [
   {
@@ -736,8 +750,10 @@ ${transcript}`;
         C2: '5 exercises: (1) vocabulary and idioms — 10 items, define or contrast, (2) stylistic/register analysis — 3 sentences to improve or transform, (3) complex sentence transformation — 5 sentences, (4) extended discussion questions — 3 analytical questions, (5) extended writing — one well-structured paragraph with argument and evidence',
       };
       const arabicA1Note = language === 'arabic' && level === 'A1'
-        ? `\n- IMPORTANT: This is an Arabic A1 worksheet for beginners who CANNOT yet read Arabic script. For every Arabic word or sentence that appears in the exercises, you MUST show it in TWO ways: (1) the Arabic script, and (2) directly below it a Hebrew-letter transliteration (phonetic reading in Hebrew letters) so the student can pronounce it. Format: Arabic word on one line, then the Hebrew transliteration in parentheses on the next line, e.g. مَرْحَبًا and then (מַרְחַבַּן). Apply this to ALL Arabic text in ALL exercises.`
+        ? `\n- IMPORTANT: This is an Arabic A1 worksheet for beginners who CANNOT yet read Arabic script. For every Arabic word or sentence that appears in the exercises, you MUST show it in TWO ways: (1) the Arabic script, and (2) directly below it a Hebrew-letter transliteration (phonetic reading in Hebrew letters) so the student can pronounce it. Format: Arabic word on one line, then the Hebrew transliteration in parentheses on the next line, e.g. مرحبا and then (מַרְחַבַּא). Apply this to ALL Arabic text in ALL exercises.`
         : '';
+
+      const spokenNote = language === 'arabic' ? `\n- ${SPOKEN_ARABIC}` : '';
 
       const prompt = `You are creating a ${langName} language learning worksheet for level ${level} students.
 
@@ -747,7 +763,7 @@ Grammar tip: ${JSON.stringify(grammarTips?.[0] || {})}
 
 Create a complete HTML worksheet. Requirements:
 - All exercise instructions must be written in Hebrew
-- All ${langName} content (words, sentences, examples) must be in ${langName}${arabicA1Note}
+- All ${langName} content (words, sentences, examples) must be in ${langName}${spokenNote}${arabicA1Note}
 - The worksheet must be appropriate for ${level} level: ${levelDesc[level] || 'intermediate'}
 - Include a title line (the podcast title), a level indicator, and a name/date line in Hebrew at the top
 - ${levelExercises[level] || levelExercises['B1']}
@@ -964,7 +980,7 @@ Create a complete HTML worksheet. Requirements:
       const content: any[] = images.map(img => ({
         type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.imageBase64 },
       }));
-      content.push({ type: 'text', text: `Read all the text in ${images.length > 1 ? 'these images' : 'this image'} and write a clear, concise summary in ${langName} suitable for a student. Structure it as 3–5 key points using simple language. Start directly with the key points — no preamble. Write in ${langName} only.` });
+      content.push({ type: 'text', text: `Read all the text in ${images.length > 1 ? 'these images' : 'this image'} and write a clear, concise summary in ${langName} suitable for a student. Structure it as 3–5 key points using simple language. Start directly with the key points — no preamble. Write in ${langName} only.${lang === 'arabic' ? ` ${SPOKEN_ARABIC}` : ''}` });
 
       const msg = await anthropic.messages.create({
         model: 'claude-haiku-4-5',
