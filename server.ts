@@ -788,8 +788,14 @@ Create a complete HTML worksheet. Requirements:
   app.post('/api/tts-word', async (req, res) => {
     try {
       const { word, voice } = req.body;
+      // The Arabic lessons send no voice: they use the same Lebanese voice as the podcasts, a bit slower.
+      if (!voice || String(voice).startsWith('ar-')) {
+        const { audio, engine } = await speakArabic(word, false, 0.85, fn => ttsWithRetry(fn, 2));
+        console.log(`Arabic lesson audio: ${engine} (${ARABIC_VOICES.female})`);
+        return res.json({ base64: audio.toString('base64') });
+      }
       const tts = new MsEdgeTTS();
-      await tts.setMetadata(voice || 'ar-SY-AmanyNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
       const { audioStream } = await tts.toStream(word, { rate: 0.85 });
       const chunks: Buffer[] = [];
       await new Promise<void>((resolve, reject) => {
