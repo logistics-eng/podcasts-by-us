@@ -31,6 +31,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import Transcript from './Transcript';
 import ShareSheet from './ShareSheet';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './arabicNames';
+import { speakerKey, speakerLabels } from './speakerVoices';
 
 const FEMALE_NAMES = ['Emma', 'Sophie', 'Maya', 'Claire', 'Rachel', 'Nina', 'Grace', 'Lily', 'Zoe', 'Hannah'];
 const MALE_NAMES = ['James', 'David', 'Marcus', 'Ryan', 'Lucas', 'Noah', 'Ethan', 'Oliver', 'Jack', 'Leo'];
@@ -1952,6 +1953,9 @@ export default function App() {
   const [scriptTitle, setScriptTitle] = useState('');
   const [scriptText, setScriptText] = useState('');
   const [scriptHostCount, setScriptHostCount] = useState<'one' | 'two'>('two');
+  const [chosenVoices, setChosenVoices] = useState<Record<string, string>>({});
+  const [narratorVoice, setNarratorVoice] = useState<'female' | 'male'>('female');
+  const [usedVoices, setUsedVoices] = useState<{ speaker: string; gender: 'female' | 'male' }[]>([]);
   const [scriptSpeed, setScriptSpeed] = useState(100);
 
   // Speaker names (randomized per podcast)
@@ -2246,12 +2250,14 @@ export default function App() {
     readAsWritten: boolean,
     names: { host1: string; host2: string },
     lang?: string,
-    dialect?: string
+    dialect?: string,
+    voiceChoice?: { chosenVoices: Record<string, string>; narratorVoice: 'female' | 'male' }
   ) => {
+    setUsedVoices([]);
     const res = await fetch('/api/generate-audio', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ script, speechSpeed: speed, level: lvl, hostCount: hCount, readAsWritten, speakerNames: names, language: lang, spanishDialect: dialect }),
+      body: JSON.stringify({ script, speechSpeed: speed, level: lvl, hostCount: hCount, readAsWritten, speakerNames: names, language: lang, spanishDialect: dialect, ...voiceChoice }),
     });
     if (!res.ok) {
       const err = await res.json();
@@ -2259,6 +2265,7 @@ export default function App() {
     }
     const data = await res.json();
     if (!data.base64Pcm) throw new Error('No audio data');
+    setUsedVoices(data.voices ?? []);
 
     const mimeType = data.mimeType || 'audio/wav';
     const base64 = data.base64Pcm.replace(/-/g, '+').replace(/_/g, '/');
@@ -2813,7 +2820,7 @@ export default function App() {
     setTranscript(scriptText);
 
     try {
-      await generateAudio(scriptText, scriptHostCount, scriptSpeed, 'B2', true, { host1: '', host2: '' }, language, spanishDialect);
+      await generateAudio(scriptText, scriptHostCount, scriptSpeed, 'B2', true, { host1: '', host2: '' }, language, spanishDialect, { chosenVoices, narratorVoice });
     } catch (error: any) {
       console.error("Generation failed:", error);
       if (error?.message?.includes('429') || error?.status === 429) {
@@ -4780,6 +4787,34 @@ export default function App() {
                     />
                   </div>
 
+                  {scriptText.trim() && (() => {
+                    const names = speakerLabels(scriptText).slice(0, 6);
+                    const choice = (value: string, current: string, label: string, pick: () => void) => (
+                      <button key={value} type="button" onClick={pick} className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${current === value ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>{label}</button>
+                    );
+                    return (
+                      <div className="space-y-2">
+                        <label className="text-sm font-bold text-gray-800">Voices</label>
+                        {(names.length ? names : ['']).map(name => {
+                          const current = name ? chosenVoices[speakerKey(name)] ?? 'auto' : narratorVoice;
+                          const set = (value: 'auto' | 'female' | 'male') => name
+                            ? setChosenVoices(prev => ({ ...prev, [speakerKey(name)]: value }))
+                            : setNarratorVoice(value === 'male' ? 'male' : 'female');
+                          return (
+                            <div key={name || 'narrator'} className="flex items-center justify-between gap-2">
+                              <span dir="auto" className="text-sm text-gray-600 truncate">{name || 'Narrator'}</span>
+                              <div className="flex bg-gray-100 rounded-xl p-1 shrink-0">
+                                {name && choice('auto', current, 'Auto', () => set('auto'))}
+                                {choice('female', current, 'Woman', () => set('female'))}
+                                {choice('male', current, 'Man', () => set('male'))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
                   <div className="space-y-3">
                     <div className="flex justify-between items-center">
                       <label className="text-sm font-bold text-gray-800 flex items-center gap-1"><Gauge size={14} /> Speech Speed</label>
@@ -4847,6 +4882,11 @@ export default function App() {
                           <input type="range" min="0" max={duration || 0} value={currentTime} onChange={handleSeek} className="flex-1 h-1 bg-gray-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                           <span className="text-[10px] text-gray-400 w-7 tabular-nums">{formatTime(duration)}</span>
                         </div>
+                      {usedVoices.some(v => v.speaker) && (
+                        <p className="text-[11px] text-gray-400">
+                          Voices: {usedVoices.filter(v => v.speaker).map((v, i) => <span key={v.speaker}>{i > 0 && ' · '}<bdi>{v.speaker}</bdi> ({v.gender === 'female' ? 'woman' : 'man'})</span>)}
+                        </p>
+                      )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button onClick={handleSave} disabled={isSaving || !!savedId} className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${savedId ? 'text-green-600 bg-green-50' : 'text-indigo-600 hover:bg-indigo-50'}`} title="Save to Library">

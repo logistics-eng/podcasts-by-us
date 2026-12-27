@@ -8,7 +8,8 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speakArabic } from './arabicTts';
-import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES, arabicMaleLabel } from './src/arabicNames';
+import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './src/arabicNames';
+import { type Gender, type Guess, isDialogue, resolveGenders, speakerKey, speakerLabels, toVoiceTurns } from './src/speakerVoices';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -620,46 +621,35 @@ ${transcript}`;
     }
   });
 
+  // A woman's and a man's voice per language (Arabic has its own native pair).
+  const openAiVoice = (gender: Gender, language: string): string =>
+    gender === 'female' ? 'shimmer' : language === 'english' ? 'onyx' : 'echo';
+
+  // Guesses the gender of names the app does not know, using what they say.
+  const guessGenders = async (names: string[], script: string): Promise<Record<string, Guess>> => {
+    const msg = await anthropic.messages.create({
+      model: 'claude-haiku-4-5',
+      max_tokens: 500,
+      messages: [{ role: 'user', content: `These labels come before colons in a script: ${JSON.stringify(names)}
+For each one decide whether it is a woman ("female"), a man ("male"), a speaker whose gender nothing shows ("unknown"), or not a speaker at all, such as a heading or a phrase like "Remember" ("not_a_speaker"). Use the name and what the script says, including gendered grammar.
+Reply with only a JSON object mapping each label exactly as given to one of those four words.
+
+Script:
+${script.slice(0, 4000)}` }],
+    });
+    const reply = (msg.content[0] as any).text as string;
+    return JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1));
+  };
+
+  const logVoices = (where: string, turns: { speaker: string; gender: Gender }[], language: string, arabic: boolean) => {
+    const voice = (g: Gender) => arabic ? ARABIC_VOICES[g] : openAiVoice(g, language);
+    console.log(`Voices (${where}, ${language}): ${turns.map((t, i) => `${i + 1}.${t.speaker || 'narrator'}=${t.gender}/${voice(t.gender)}`).join(' ')}`);
+  };
+
   // Audio generation via Microsoft Edge TTS (neural voices)
   app.post('/api/generate-audio', async (req, res) => {
     try {
-      const { script, speechSpeed, level, hostCount, speakerNames, language, spanishDialect } = req.body;
-      // Determine host1 name: prefer explicit speakerNames, fall back to first speaker found in script
-      const scriptSpeakers: string[] = [];
-      for (const line of (script as string).split('\n')) {
-        const m = line.trim().match(/^([؀-ۿa-zA-ZÀ-ÖØ-öø-ÿא-ת0-9 ]{1,30}):/);
-        if (m && !scriptSpeakers.includes(m[1].trim())) scriptSpeakers.push(m[1].trim());
-        if (scriptSpeakers.length >= 2) break;
-      }
-      const host1Name = (speakerNames?.host1 || '') || scriptSpeakers[0] || 'Alex';
-      const host2Name = (speakerNames?.host2 || '') || scriptSpeakers[1] || 'Sam';
-
-      // OpenAI TTS voice mapping — two distinct voices per language for male/female
-      const getOaiVoice = (male: boolean): string => {
-        if (male) {
-          return language === 'english' ? 'onyx' : 'echo';
-        }
-        // alloy: clean neutral female, less reverb than nova
-        return language === 'english' ? 'alloy' : 'shimmer';
-      };
-
-      const knownSpeakers = [host1Name, host2Name].filter(Boolean);
-      // Arabic names say who is the man, whichever of the two speaks first
-      const arabicMale = language === 'arabic' ? arabicMaleLabel(scriptSpeakers) : null;
-      // Single narrator: always female voice (consistent, no flipping).
-      // Two narrators: host1=female, host2=male — matched by name, never by fallback.
-      const isMale = (speaker: string) => {
-        if (hostCount !== 'two') return false;
-        if (arabicMale) return speaker.trim() === arabicMale;
-        // Arabic scripts may write the speaker labels in Arabic, so no label matches the English names
-        if (language === 'arabic' && !scriptSpeakers.includes(host1Name) && !scriptSpeakers.includes(host2Name)) {
-          return speaker.trim() === scriptSpeakers[1];
-        }
-        return knownSpeakers.length >= 2
-          ? speaker.trim() === host2Name.trim()
-          : false;
-      };
-
+      const { script, speechSpeed, speakerNames, language, chosenVoices, narratorVoice } = req.body;
       const baseRate = (speechSpeed ?? 100) / 100;
       const rate = Math.min(4, Math.max(0.25, baseRate));
 
@@ -671,12 +661,12 @@ ${transcript}`;
       const fixPronunciation = (t: string) =>
         PRONUNCIATION_FIXES.reduce((s, [re, rep]) => s.replace(re, rep), t);
 
-      const openaiTtsLine = async (male: boolean, text: string): Promise<Buffer> => {
+      const openaiTtsLine = async (gender: Gender, text: string): Promise<Buffer> => {
         const parts: Buffer[] = [];
         for (const input of splitForOpenAi(fixPronunciation(text))) {
           const resp = await openai.audio.speech.create({
             model: 'tts-1',
-            voice: getOaiVoice(male) as any,
+            voice: openAiVoice(gender, language) as any,
             input,
             response_format: 'mp3',
             speed: rate,
@@ -686,29 +676,18 @@ ${transcript}`;
         return Buffer.concat(parts);
       };
 
-      // Strip VOCABULARY CHART and split into speaker lines, merging continuation lines
-      const speakerPattern = /^[؀-ۿa-zA-ZÀ-ÖØ-öø-ÿא-ת0-9 ]{1,30}:/;
-      const entries: { male: boolean; text: string }[] = [];
-      for (const line of script.split('\n')) {
-        const t = line.trim();
-        if (!t) continue;
-        if (t.startsWith('VOCABULARY')) break;
-        if (speakerPattern.test(t)) {
-          const colonIdx = t.indexOf(':');
-          const speaker = t.substring(0, colonIdx).trim().replace(/\s*\([^)]*\)\s*$/, '');
-          const text = t.substring(colonIdx + 1).trim();
-          if (text) entries.push({ male: isMale(speaker), text });
-        } else if (entries.length > 0) {
-          entries[entries.length - 1].text += ' ' + t;
-        } else {
-          entries.push({ male: false, text: t });
-        }
-      }
+      // Each speaker gets a woman's or a man's voice: the person's choice, the host it was written for, then the name.
+      const genders = await resolveGenders(
+        speakerLabels(script),
+        { chosen: chosenVoices, female: speakerNames?.host1, male: speakerNames?.host2 },
+        names => guessGenders(names, script),
+      );
+      const entries = toVoiceTurns(script, genders, narratorVoice === 'male' ? 'male' : 'female');
 
       const arabic = isArabicText(entries.map(e => e.text).join(' '));
       const engines = new Set<ArabicEngine>();
       const audioBuffers = await mapLimit(entries, 4, t =>
-        arabic ? arabicAudio(t.text, t.male, rate, engines) : openaiTtsLine(t.male, t.text)
+        arabic ? arabicAudio(t.text, t.gender === 'male', rate, engines) : openaiTtsLine(t.gender, t.text)
       );
       const totalChars = entries.reduce((s, e) => s + e.text.length, 0);
       if (arabic) logArabic(engines, totalChars, `lang:${language}`);
@@ -717,7 +696,9 @@ ${transcript}`;
       const combined = Buffer.concat(audioBuffers);
       const engine = arabic ? [...engines].join('+') : 'openai';
       res.set('X-TTS-Engine', engine);
-      res.json({ base64Pcm: combined.toString('base64'), mimeType: 'audio/mpeg', engine });
+      logVoices('podcast', entries, language, arabic);
+      const voices = [...new Map(entries.map(t => [speakerKey(t.speaker), { speaker: t.speaker, gender: t.gender }])).values()];
+      res.json({ base64Pcm: combined.toString('base64'), mimeType: 'audio/mpeg', engine, voices });
     } catch (error: any) {
       console.error('Audio generation failed:', error?.message || error);
       const msg = error?.message || String(error);
@@ -890,20 +871,27 @@ Create a complete HTML worksheet. Requirements:
 
   // Shared TTS helper for read-aloud endpoints
   const readAloudTts = async (text: string, lang: string): Promise<Buffer> => {
-    if (isArabicText(text)) {
-      const engines = new Set<ArabicEngine>();
-      const audio = await arabicAudio(text, false, 1, engines);
-      logArabic(engines, text.length, `read-aloud:${lang}`);
-      return audio;
-    }
-    const oaiVoice = lang === 'english' ? 'alloy' : 'shimmer';
-    const chunks: Buffer[] = [];
-    for (const chunk of splitForOpenAi(text)) {
-      const resp = await openai.audio.speech.create({ model: 'tts-1', voice: oaiVoice as any, input: chunk, response_format: 'mp3' });
-      chunks.push(Buffer.from(await resp.arrayBuffer()));
-    }
-    logUsage('openai', 'openai-tts-1', text.length, 0, `read-aloud:${lang}`);
-    return Buffer.concat(chunks);
+    const genders = isDialogue(text)
+      ? await resolveGenders(speakerLabels(text), {}, names => guessGenders(names, text))
+      : new Map<string, Gender>();
+    const turns = genders.size
+      ? toVoiceTurns(text, genders, 'female')
+      : [{ speaker: '', gender: 'female' as Gender, text }];
+    const arabic = isArabicText(text);
+    logVoices('read-aloud', turns, lang, arabic);
+    const engines = new Set<ArabicEngine>();
+    const audio = await mapLimit(turns, 4, async turn => {
+      if (arabic) return arabicAudio(turn.text, turn.gender === 'male', 1, engines);
+      const chunks: Buffer[] = [];
+      for (const input of splitForOpenAi(turn.text)) {
+        const resp = await openai.audio.speech.create({ model: 'tts-1', voice: openAiVoice(turn.gender, lang) as any, input, response_format: 'mp3' });
+        chunks.push(Buffer.from(await resp.arrayBuffer()));
+      }
+      return Buffer.concat(chunks);
+    });
+    if (arabic) logArabic(engines, text.length, `read-aloud:${lang}`);
+    else logUsage('openai', 'openai-tts-1', text.length, 0, `read-aloud:${lang}`);
+    return Buffer.concat(audio);
   };
 
   // Image(s) → read-aloud: extract text from one or more images, then convert to audio

@@ -7,7 +7,7 @@ export interface Turn {
 }
 
 // "Name: text", also "**Name:** text" and "Name (laughs): text". The digit check keeps times like "3:30" whole.
-const LABEL = /^(?:\*\*)?\s*([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ]{0,29}?)\s*(?:\([^)]*\)\s*)?(?:\*\*)?\s*[:：](?:\*\*)?(?!\d)\s*(.*)$/u;
+export const LABEL = /^(?:\*\*)?\s*((?:(?:Dr|Mr|Mrs|Ms|Prof)\.\s*)?[\p{L}\p{M}\p{N}](?:[\p{L}\p{M}\p{N} ]|-(?=\p{L})|['’](?=\p{Lu})){0,29}?)\s*(?:\([^)]*\)\s*)?(?:\*\*)?\s*[:：](?:\*\*)?(?!\d)\s*(.*)$/u;
 
 export const splitHeader = (transcript: string): { header: string[]; body: string } => {
   const text = transcript.replace(/\r/g, '');
