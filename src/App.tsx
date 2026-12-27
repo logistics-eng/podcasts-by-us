@@ -3852,7 +3852,7 @@ export default function App() {
                           </div>
                           {podcast.description && <p className="text-xs text-gray-500 mt-1">{podcast.description}</p>}
                           <p className="text-xs text-gray-400 mt-1">
-                            {podcast.level !== '—' ? `Level ${podcast.level} · ` : ''}{podcast.host_count === 'two' ? 'Two hosts' : 'One host'}{podcast.speech_speed && podcast.speech_speed !== 100 ? ` · ${podcast.speech_speed}%` : ''} · {new Date(podcast.created_at).toLocaleDateString()}
+                            {podcast.level !== '—' ? `Level ${podcast.level} · ` : ''}{podcast.host_count === 'two' ? 'Two hosts' : 'One host'}{podcast.speech_speed && podcast.speech_speed !== 100 ? ` · ${podcast.speech_speed}%` : ''} · {new Date(podcast.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                           </p>
                         </div>
                       </div>
