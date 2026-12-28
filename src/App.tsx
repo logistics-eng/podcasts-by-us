@@ -2042,6 +2042,7 @@ export default function App() {
   const [detailDuration, setDetailDuration] = useState(0);
   const [detailActiveTab, setDetailActiveTab] = useState<'transcript' | 'vocabulary' | 'grammar' | 'speaking'>('transcript');
   const detailAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [detailRate, setDetailRate] = useState(1); // listening speed in the library
 
   const fetchLibrary = async () => {
     setLoadingLibrary(true);
@@ -3930,7 +3931,8 @@ export default function App() {
         </header>
         <main className="max-w-4xl mx-auto px-6 py-12 space-y-6">
           {detailAudioUrl && (
-            <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex items-center gap-4">
+            <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 space-y-4">
+              <div className="flex items-center gap-4">
               <button onClick={toggleDetailPlay} className="w-14 h-14 bg-indigo-600 rounded-full flex items-center justify-center text-white hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 shrink-0">
                 {detailIsPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} className="ml-1" fill="currentColor" />}
               </button>
@@ -3942,13 +3944,19 @@ export default function App() {
                   <span className="text-[10px] text-gray-400 w-7 tabular-nums">{formatTime(detailDuration)}</span>
                 </div>
               </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 border-t border-gray-50 pt-3">
+              <button onClick={() => { const rates = [1, 1.25, 1.5, 1.75, 2]; const next = rates[(rates.indexOf(detailRate) + 1) % rates.length]; setDetailRate(next); if (detailAudioRef.current) detailAudioRef.current.playbackRate = next; }} className="mr-auto flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-all tabular-nums" title="Playback speed">
+                <Gauge size={15} /> Speed {detailRate}x
+              </button>
               <button onClick={() => setSharing(selectedPodcast)} className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-white bg-green-500 hover:bg-green-600 rounded-xl transition-all shrink-0">
                 <Share2 size={15} /> Send
               </button>
               <a href={detailAudioUrl} download={`Podcast-${selectedPodcast.title.replace(/\s+/g, '-')}.wav`} className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all">
                 <Download size={18} />
               </a>
-              <audio ref={detailAudioRef} src={detailAudioUrl} onEnded={() => setDetailIsPlaying(false)} onTimeUpdate={() => detailAudioRef.current && setDetailCurrentTime(detailAudioRef.current.currentTime)} onLoadedMetadata={() => detailAudioRef.current && setDetailDuration(detailAudioRef.current.duration)} className="hidden" />
+              <audio ref={detailAudioRef} src={detailAudioUrl} onEnded={() => setDetailIsPlaying(false)} onTimeUpdate={() => detailAudioRef.current && setDetailCurrentTime(detailAudioRef.current.currentTime)} onLoadedMetadata={() => { if (detailAudioRef.current) { detailAudioRef.current.playbackRate = detailRate; setDetailDuration(detailAudioRef.current.duration); } }} className="hidden" />
+              </div>
             </div>
           )}
           {selectedPodcast.source_urls && (
@@ -4925,7 +4933,7 @@ export default function App() {
                           <Download size={18} />
                         </a>
                       </div>
-                      <audio ref={audioRef} src={audioUrl} onEnded={() => setIsPlaying(false)} onTimeUpdate={() => audioRef.current && setCurrentTime(audioRef.current.currentTime)} onLoadedMetadata={() => audioRef.current && setDuration(audioRef.current.duration)} className="hidden" />
+                      <audio ref={audioRef} src={audioUrl} onEnded={() => setIsPlaying(false)} onTimeUpdate={() => audioRef.current && setCurrentTime(audioRef.current.currentTime)} onLoadedMetadata={() => { if (audioRef.current) { audioRef.current.playbackRate = playbackRate; setDuration(audioRef.current.duration); } }} className="hidden" />
                     </div>
                   )}
 
