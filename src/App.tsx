@@ -33,6 +33,7 @@ import ShareSheet from './ShareSheet';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './arabicNames';
 import { speakerKey, speakerLabels } from './speakerVoices';
 import { dialogueOnly, toShareText } from './transcriptParse';
+import type { SearchHit } from './librarySearch';
 
 const FEMALE_NAMES = ['Emma', 'Sophie', 'Maya', 'Claire', 'Rachel', 'Nina', 'Grace', 'Lily', 'Zoe', 'Hannah'];
 const MALE_NAMES = ['James', 'David', 'Marcus', 'Ryan', 'Lucas', 'Noah', 'Ethan', 'Oliver', 'Jack', 'Leo'];
@@ -2017,6 +2018,7 @@ export default function App() {
   const [filterLevel, setFilterLevel] = useState<string>('All');
   const [libraryLanguage, setLibraryLanguage] = useState<string>('all');
   const [librarySearch, setLibrarySearch] = useState('');
+  const [searchResult, setSearchResult] = useState<{ query: string; hits: Map<number, SearchHit> | null } | null>(null);
   const [sharing, setSharing] = useState<SavedPodcast | null>(null);
 
   // Library state
@@ -2043,6 +2045,24 @@ export default function App() {
   const [detailActiveTab, setDetailActiveTab] = useState<'transcript' | 'vocabulary' | 'grammar' | 'speaking'>('transcript');
   const detailAudioRef = useRef<HTMLAudioElement | null>(null);
   const [detailRate, setDetailRate] = useState(1); // listening speed in the library
+
+  // Search runs on the server, which holds the transcripts
+  const searchQuery = librarySearch.trim();
+  useEffect(() => {
+    if (!searchQuery) return;
+    const abort = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}`, { signal: abort.signal });
+        if (!res.ok) throw new Error(`Server error ${res.status}`);
+        const hits: SearchHit[] = await res.json();
+        setSearchResult({ query: searchQuery, hits: new Map(hits.map(h => [h.id, h])) });
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') setSearchResult({ query: searchQuery, hits: null });
+      }
+    }, 300);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [searchQuery, library]);
 
   const fetchLibrary = async () => {
     setLoadingLibrary(true);
@@ -2952,14 +2972,24 @@ export default function App() {
   const searchWords = librarySearch.toLowerCase().split(/\s+/).filter(Boolean);
   const filtersOn = searchWords.length > 0 || libraryLanguage !== 'all' || filterTopic !== 'All' || filterLevel !== 'All';
   const clearFilters = () => { setLibrarySearch(''); setLibraryLanguage('all'); setFilterTopic('All'); setFilterLevel('All'); };
+  // Until the server answers, or if it cannot, match titles and descriptions here
+  const searching = searchWords.length > 0 && searchResult?.query !== searchQuery;
+  const hits = searchWords.length > 0 && !searching ? searchResult?.hits ?? null : null;
+  const searchFailed = searchWords.length > 0 && !searching && !hits;
   const filteredLibrary = library.filter(p => {
-    const about = `${p.title} ${p.description ?? ''} ${p.topic ?? ''}`.toLowerCase();
-    if (!searchWords.every(w => about.includes(w))) return false;
+    if (hits) {
+      if (!hits.has(p.id)) return false;
+    } else {
+      const about = `${p.title} ${p.description ?? ''} ${p.topic ?? ''}`.toLowerCase();
+      if (!searchWords.every(w => about.includes(w))) return false;
+    }
     if (libraryLanguage !== 'all' && languageOf(p) !== libraryLanguage) return false;
     if (filterTopic !== 'All' && p.topic !== filterTopic) return false;
     if (filterLevel !== 'All' && p.level !== filterLevel) return false;
     return true;
   });
+  // Matches in the title or description come first, then matches in what is said
+  if (hits) filteredLibrary.sort((a, b) => Number(hits.get(b.id)!.inAbout) - Number(hits.get(a.id)!.inAbout));
 
   // VOCAB BUILDER VIEW
   if (view === 'vocab-builder') {
@@ -3786,7 +3816,7 @@ export default function App() {
                       dir="auto"
                       value={librarySearch}
                       onChange={e => setLibrarySearch(e.target.value)}
-                      placeholder="Search by topic, e.g. Syria or food"
+                      placeholder="Search any word, e.g. Syria or food"
                       aria-label="Search the library"
                       className="w-full px-4 py-3 rounded-2xl border border-gray-200 bg-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300"
                     />
@@ -3803,9 +3833,10 @@ export default function App() {
                       <button key={l} onClick={() => setFilterLevel(l)} className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${filterLevel === l ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:border-indigo-300 hover:text-indigo-600'}`}>{l}</button>
                     ))}
                   </div>
+                  {searchFailed && <p className="text-xs text-red-600">Could not search inside transcripts. Showing title matches only.</p>}
                   {filtersOn && (
                     <p className="text-xs text-gray-500">
-                      Showing {filteredLibrary.length} of {library.length}
+                      {searching ? 'Searching…' : `Showing ${filteredLibrary.length} of ${library.length}`}
                       <button onClick={clearFilters} className="ml-2 font-bold text-indigo-600 hover:underline">Clear filters</button>
                     </p>
                   )}
@@ -3818,6 +3849,7 @@ export default function App() {
                   <p className="text-sm">Generate a podcast and click Save</p>
                 </div>
               ) : filteredLibrary.length === 0 ? (
+                searching ? <div className="flex justify-center py-8"><Loader2 className="animate-spin text-indigo-400" size={24} /></div> :
                 <p className="text-center text-gray-400 text-sm py-8">No podcasts match your search and filters.</p>
               ) : (
               <div className="space-y-3">
@@ -3879,6 +3911,11 @@ export default function App() {
                             {podcast.topic && <span className="text-[10px] font-bold bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">{podcast.topic}</span>}
                           </div>
                           {podcast.description && <p className="text-xs text-gray-500 mt-1">{podcast.description}</p>}
+                          {hits?.get(podcast.id)?.snippet && (
+                            <p dir="auto" className="text-xs text-gray-600 mt-2 border-s-2 border-amber-300 ps-2 leading-relaxed">
+                              {hits.get(podcast.id)!.snippet!.map((part, i) => part.hit ? <mark key={i} className="bg-amber-100 text-gray-900 rounded px-0.5">{part.t}</mark> : <span key={i}>{part.t}</span>)}
+                            </p>
+                          )}
                           <p className="text-xs text-gray-400 mt-1">
                             {podcast.level !== '—' ? `Level ${podcast.level} · ` : ''}{podcast.host_count === 'two' ? 'Two hosts' : 'One host'}{podcast.speech_speed && podcast.speech_speed !== 100 ? ` · ${podcast.speech_speed}%` : ''} · {new Date(podcast.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                           </p>

@@ -9,6 +9,8 @@ import dotenv from 'dotenv';
 import pg from 'pg';
 import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speakArabic } from './arabicTts';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './src/arabicNames';
+import { buildIndex, searchIndex, type SearchIndex } from './src/librarySearch';
+import { dialogueOnly } from './src/transcriptParse';
 import { type Gender, type Guess, isDialogue, resolveGenders, speakerKey, speakerLabels, toVoiceTurns } from './src/speakerVoices';
 
 dotenv.config({ path: '.env.local' });
@@ -252,6 +254,7 @@ async function startServer() {
         } catch { topic = 'Education & Culture'; }
       }
       await pool.query('UPDATE podcasts SET topic = $1 WHERE id = $2', [topic, result.rows[0].id]);
+      indexed = null;
       res.json({ ...result.rows[0], topic });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -267,6 +270,32 @@ async function startServer() {
     if (count(/[\u05D0-\u05EA]/g) > latin) return 'hebrew';
     return 'english';
   };
+
+  // Search index over every transcript, rebuilt after a change and every few minutes
+  let indexed: { at: number; index: Promise<SearchIndex> } | null = null;
+  const searchableLibrary = () => {
+    if (!indexed || Date.now() - indexed.at > 5 * 60_000) {
+      const index = pool.query('SELECT id, title, description, topic, transcript FROM podcasts ORDER BY created_at DESC')
+        .then(result => buildIndex(result.rows.map(r => ({
+          id: r.id,
+          about: `${r.title} ${r.description ?? ''} ${r.topic ?? ''}`,
+          text: dialogueOnly(r.transcript ?? ''),
+        }))));
+      index.catch(() => { indexed = null; });
+      indexed = { at: Date.now(), index };
+    }
+    return indexed.index;
+  };
+
+  // Search titles, descriptions, categories and everything said
+  app.get('/api/search', async (req, res) => {
+    try {
+      const query = String(req.query.q ?? '').slice(0, 200);
+      res.json(searchIndex(await searchableLibrary(), query));
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
   // List all podcasts
   app.get('/api/podcasts', async (req, res) => {
@@ -287,6 +316,7 @@ async function startServer() {
         [title, description, req.params.id]
       );
       if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
+      indexed = null;
       res.json(result.rows[0]);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -309,6 +339,7 @@ async function startServer() {
   app.delete('/api/podcasts/:id', async (req, res) => {
     try {
       await pool.query('DELETE FROM podcasts WHERE id = $1', [req.params.id]);
+      indexed = null;
       res.json({ ok: true });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
