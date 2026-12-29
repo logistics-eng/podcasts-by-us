@@ -644,10 +644,12 @@ Keep the conversation natural and engaging. Do not include any stage directions 
               max_tokens: 60,
               messages: [{
                 role: 'user',
-                content: `Look at this article text and identify the name of the publication or website that published it (e.g. "The New York Times", "Ynet", "BBC"). Return ONLY the publication name as plain text, nothing else. If you cannot identify a publication name, return an empty string.\n\nArticle: ${articleContent}`,
+                content: `Look at this article text and identify the name of the publication or website that published it (e.g. "The New York Times", "Ynet", "BBC"). Return ONLY the publication name as plain text, nothing else. If you cannot identify a publication name, return NONE.\n\nArticle: ${articleContent}`,
               }],
             });
-            sourceName = ((sourceMsg.content[0] as { type: string; text: string }).text || '').trim();
+            const answer = ((sourceMsg.content[0] as { type: string; text: string }).text || '').trim();
+            // Anything but a short name is the model explaining that it found none.
+            sourceName = /^none\b/i.test(answer) || answer.split(/\s+/).length > 6 ? '' : answer;
           }
         } catch {
           sourceName = '';
