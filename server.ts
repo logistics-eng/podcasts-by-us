@@ -8,7 +8,7 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import { canSlowDown, slowDown } from './audioSpeed';
-import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speakArabic } from './arabicTts';
+import { ARABIC_VOICES, HEBREW_VOICES, isArabicText, isHebrewText, NativeVoiceError, speakArabic, speakHebrew, type VoiceEngine } from './nativeTts';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './src/arabicNames';
 import { buildIndex, searchIndex, type SearchIndex } from './src/librarySearch';
 import { dialogueOnly } from './src/transcriptParse';
@@ -266,7 +266,7 @@ const toEverydayArabic = async (script: string): Promise<string> => {
 };
 
 // Arabic speech (podcasts and read-aloud) with native voices
-const arabicAudio = async (text: string, male: boolean, rate: number, engines: Set<ArabicEngine>): Promise<Buffer> => {
+const arabicAudio = async (text: string, male: boolean, rate: number, engines: Set<VoiceEngine>): Promise<Buffer> => {
   const parts: Buffer[] = [];
   for (const chunk of splitForOpenAi(text, 1500)) {
     const { audio, engine } = await speakArabic(chunk, male, rate, fn => ttsWithRetry(fn, 3));
@@ -276,9 +276,25 @@ const arabicAudio = async (text: string, male: boolean, rate: number, engines: S
   return Buffer.concat(parts);
 };
 
-const logArabic = (engines: Set<ArabicEngine>, chars: number, note: string) => {
+// Made at normal speed and slowed with ffmpeg, like the OpenAI voices, so slow speech has no echo. The pass
+// also gives the lines the same format as OpenAI's, for scripts that mix Hebrew and English lines.
+const hebrewAudio = async (text: string, male: boolean, rate: number, engines: Set<VoiceEngine>): Promise<Buffer> => {
+  const parts: Buffer[] = [];
+  for (const chunk of splitForOpenAi(text, 1500)) {
+    const { audio, engine } = await speakHebrew(chunk, male, 1, fn => ttsWithRetry(fn, 3));
+    engines.add(engine);
+    if (audio.length) parts.push(await slowDown(audio, rate).catch(error => {
+      console.error('Could not process the Hebrew speech, kept it as made:', error?.message || error);
+      return audio;
+    }));
+  }
+  return Buffer.concat(parts);
+};
+
+const logNative = (language: 'Arabic' | 'Hebrew', engines: Set<VoiceEngine>, chars: number, note: string) => {
   const azure = engines.has('azure');
-  console.log(`Arabic audio: ${[...engines].join('+')} (${ARABIC_VOICES.female}, ${ARABIC_VOICES.male}), ${chars} chars, ${note}`);
+  const voices = language === 'Arabic' ? ARABIC_VOICES : HEBREW_VOICES;
+  console.log(`${language} audio: ${[...engines].join('+')} (${voices.female}, ${voices.male}), ${chars} chars, ${note}`);
   logUsage(azure ? 'azure' : 'microsoft', azure ? 'azure-tts' : 'edge-tts', chars, 0, note);
 };
 
@@ -768,9 +784,18 @@ ${script.slice(0, 4000)}` }],
     return guesses;
   };
 
-  const logVoices = (where: string, turns: { speaker: string; gender: Gender }[], language: string, arabic: boolean) => {
-    const voice = (g: Gender) => arabic ? ARABIC_VOICES[g] : openAiVoice(g, language);
-    console.log(`Voices (${where}, ${language}): ${turns.map((t, i) => `${i + 1}.${t.speaker || 'narrator'}=${t.gender}/${voice(t.gender)}`).join(' ')}`);
+  // Which voices read each turn: all Arabic, or Hebrew turn by turn with OpenAI for the rest.
+  type Reader = 'arabic' | 'hebrew' | 'openai';
+  const readers = (turns: { text: string }[]): Reader[] => {
+    const whole = turns.map(t => t.text).join(' ');
+    if (isArabicText(whole)) return turns.map(() => 'arabic');
+    const around = isHebrewText(whole);
+    return turns.map(t => isHebrewText(t.text, around) ? 'hebrew' : 'openai');
+  };
+
+  const logVoices = (where: string, turns: { speaker: string; gender: Gender }[], language: string, read: Reader[]) => {
+    const voice = (g: Gender, reader: Reader) => reader === 'arabic' ? ARABIC_VOICES[g] : reader === 'hebrew' ? HEBREW_VOICES[g] : openAiVoice(g, language);
+    console.log(`Voices (${where}, ${language}): ${turns.map((t, i) => `${i + 1}.${t.speaker || 'narrator'}=${t.gender}/${voice(t.gender, read[i])}`).join(' ')}`);
   };
 
   // Audio generation via Microsoft Edge TTS (neural voices)
@@ -815,26 +840,29 @@ ${script.slice(0, 4000)}` }],
       );
       const entries = toVoiceTurns(script, genders, narratorVoice === 'male' ? 'male' : 'female');
 
-      const arabic = isArabicText(entries.map(e => e.text).join(' '));
-      const engines = new Set<ArabicEngine>();
-      const audioBuffers = await mapLimit(entries, 4, t =>
-        arabic ? arabicAudio(t.text, t.gender === 'male', rate, engines) : openaiTtsLine(t.gender, t.text)
+      const read = readers(entries);
+      const engines = new Set<VoiceEngine>();
+      const audioBuffers = await mapLimit(entries.map((t, i) => ({ ...t, reader: read[i] })), 4, t =>
+        t.reader === 'arabic' ? arabicAudio(t.text, t.gender === 'male', rate, engines)
+        : t.reader === 'hebrew' ? hebrewAudio(t.text, t.gender === 'male', rate, engines)
+        : openaiTtsLine(t.gender, t.text)
       );
-      const totalChars = entries.reduce((s, e) => s + e.text.length, 0);
-      if (arabic) logArabic(engines, totalChars, `lang:${language}`);
-      else logUsage('openai', 'openai-tts-1', totalChars, 0, `lang:${language}`);
+      const chars = (reader: Reader) => entries.reduce((s, e, i) => read[i] === reader ? s + e.text.length : s, 0);
+      if (chars('arabic')) logNative('Arabic', engines, chars('arabic'), `lang:${language}`);
+      if (chars('hebrew')) logNative('Hebrew', engines, chars('hebrew'), `lang:${language}`);
+      if (chars('openai')) logUsage('openai', 'openai-tts-1', chars('openai'), 0, `lang:${language}`);
 
       const combined = Buffer.concat(audioBuffers);
-      const engine = arabic ? [...engines].join('+') : 'openai';
+      const engine = [...engines, ...(read.includes('openai') ? ['openai'] : [])].join('+');
       res.set('X-TTS-Engine', engine);
-      logVoices('podcast', entries, language, arabic);
+      logVoices('podcast', entries, language, read);
       const voices = [...new Map(entries.map(t => [speakerKey(t.speaker), { speaker: t.speaker, gender: t.gender }])).values()];
       res.json({ base64Pcm: combined.toString('base64'), mimeType: 'audio/mpeg', engine, voices });
     } catch (error: any) {
       console.error('Audio generation failed:', error?.message || error);
       const msg = error?.message || String(error);
-      if (error instanceof ArabicVoiceError) {
-        res.status(503).json({ error: 'The Arabic voice is unavailable right now. Please try again in a minute.' });
+      if (error instanceof NativeVoiceError) {
+        res.status(503).json({ error: `The ${error.language} voice is unavailable right now. Please try again in a minute.` });
       } else if (/Edge TTS|WebSocket|throttl|rate.?limit/i.test(msg)) {
         res.status(503).json({ error: 'The audio service is busy right now. Please try again in a minute.' });
       } else {
@@ -1016,11 +1044,12 @@ Create a complete HTML worksheet. Requirements:
     const turns = genders.size
       ? toVoiceTurns(text, genders, 'female')
       : [{ speaker: '', gender: 'female' as Gender, text }];
-    const arabic = isArabicText(text);
-    logVoices('read-aloud', turns, lang, arabic);
-    const engines = new Set<ArabicEngine>();
-    const audio = await mapLimit(turns, 4, async turn => {
-      if (arabic) return arabicAudio(turn.text, turn.gender === 'male', 1, engines);
+    const read = readers(turns);
+    logVoices('read-aloud', turns, lang, read);
+    const engines = new Set<VoiceEngine>();
+    const audio = await mapLimit(turns.map((t, i) => ({ ...t, reader: read[i] })), 4, async turn => {
+      if (turn.reader === 'arabic') return arabicAudio(turn.text, turn.gender === 'male', 1, engines);
+      if (turn.reader === 'hebrew') return hebrewAudio(turn.text, turn.gender === 'male', 1, engines);
       const chunks: Buffer[] = [];
       for (const input of splitForOpenAi(turn.text)) {
         const resp = await openai.audio.speech.create({ model: 'tts-1', voice: openAiVoice(turn.gender, lang) as any, input, response_format: 'mp3' });
@@ -1028,7 +1057,8 @@ Create a complete HTML worksheet. Requirements:
       }
       return Buffer.concat(chunks);
     });
-    if (arabic) logArabic(engines, text.length, `read-aloud:${lang}`);
+    const native = read.includes('arabic') ? 'Arabic' : read.includes('hebrew') ? 'Hebrew' : null;
+    if (native) logNative(native, engines, text.length, `read-aloud:${lang}`);
     else logUsage('openai', 'openai-tts-1', text.length, 0, `read-aloud:${lang}`);
     return Buffer.concat(audio);
   };

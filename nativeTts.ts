@@ -1,12 +1,15 @@
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
-// Arabic is read by native Lebanese neural voices (Syrian: ar-SY-AmanyNeural / ar-SY-LaithNeural).
-// OpenAI voices read Arabic with an American accent, so Arabic never falls back to them.
+// Arabic is read by native Lebanese neural voices (Syrian: ar-SY-AmanyNeural / ar-SY-LaithNeural), Hebrew by
+// native Israeli ones. OpenAI voices read both with an American accent, so neither ever falls back to them.
 export const ARABIC_VOICES = { female: 'ar-LB-LaylaNeural', male: 'ar-LB-RamiNeural' };
+export const HEBREW_VOICES = { female: 'he-IL-HilaNeural', male: 'he-IL-AvriNeural' };
 
-export type ArabicEngine = 'edge' | 'azure';
+export type VoiceEngine = 'edge' | 'azure';
 
-export class ArabicVoiceError extends Error {}
+export class NativeVoiceError extends Error {
+  constructor(readonly language: 'Arabic' | 'Hebrew', message: string) { super(message); }
+}
 
 // Lebanese say the ق in these everyday words as a hamza, and write them that way in chats. The voice gets
 // that spelling so it cannot say them the news way; the text on screen is not changed.
@@ -22,6 +25,15 @@ export const isArabicText = (text: string): boolean => {
   const arabic = text.match(/[\u0621-\u064A]/g)?.length ?? 0;
   const other = text.match(/[A-Za-zÀ-ÖØ-öø-ÿא-ת]/g)?.length ?? 0;
   return arabic > other;
+};
+
+// Goes by words, so a Hebrew sentence with a long English name in it stays Hebrew, and an English sentence
+// in a bilingual script does not. A line of only numbers follows the script around it.
+export const isHebrewText = (text: string, around = false): boolean => {
+  const words = text.split(/\s+/);
+  const hebrew = words.filter(w => /[א-ת]/.test(w)).length;
+  const other = words.filter(w => !/[א-ת]/.test(w) && /[A-Za-zÀ-ÖØ-öø-ÿ\u0621-\u064A]/.test(w)).length;
+  return hebrew || other ? hebrew >= other : around;
 };
 
 const escapeXml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -62,29 +74,32 @@ const azureSpeak = async (voice: string, text: string, rate: number): Promise<Bu
   return Buffer.from(await resp.arrayBuffer());
 };
 
-export async function speakArabic(
-  text: string,
-  male: boolean,
-  rate: number,
-  retry: (fn: () => Promise<Buffer>) => Promise<Buffer> = fn => fn(),
-): Promise<{ audio: Buffer; engine: ArabicEngine }> {
+type Retry = (fn: () => Promise<Buffer>) => Promise<Buffer>;
+
+async function speakNative(
+  language: 'Arabic' | 'Hebrew', voice: string, text: string, rate: number, retry: Retry = fn => fn(),
+): Promise<{ audio: Buffer; engine: VoiceEngine }> {
   // A line with nothing to pronounce (only punctuation or emoji) would come back empty.
   if (!/[\p{L}\p{N}]/u.test(text)) return { audio: Buffer.alloc(0), engine: 'edge' };
 
-  const voice = male ? ARABIC_VOICES.male : ARABIC_VOICES.female;
-  text = spokenSpelling(text);
   try {
     return { audio: await retry(() => edgeSpeak(voice, text, rate)), engine: 'edge' };
   } catch (edgeError: any) {
     const why = edgeError?.message || String(edgeError);
     if (!process.env.AZURE_SPEECH_KEY) {
-      throw new ArabicVoiceError(`Edge TTS failed (${why}) and the Azure backup is off: AZURE_SPEECH_KEY is not set`);
+      throw new NativeVoiceError(language, `Edge TTS failed (${why}) and the Azure backup is off: AZURE_SPEECH_KEY is not set`);
     }
     console.warn(`Edge TTS failed (${why}), using the Azure backup`);
     try {
       return { audio: await azureSpeak(voice, text, rate), engine: 'azure' };
     } catch (azureError: any) {
-      throw new ArabicVoiceError(`Edge TTS failed (${why}) and the Azure backup failed (${azureError?.message}). Check AZURE_SPEECH_KEY and AZURE_SPEECH_REGION`);
+      throw new NativeVoiceError(language, `Edge TTS failed (${why}) and the Azure backup failed (${azureError?.message}). Check AZURE_SPEECH_KEY and AZURE_SPEECH_REGION`);
     }
   }
 }
+
+export const speakArabic = (text: string, male: boolean, rate: number, retry?: Retry) =>
+  speakNative('Arabic', male ? ARABIC_VOICES.male : ARABIC_VOICES.female, spokenSpelling(text), rate, retry);
+
+export const speakHebrew = (text: string, male: boolean, rate: number, retry?: Retry) =>
+  speakNative('Hebrew', male ? HEBREW_VOICES.male : HEBREW_VOICES.female, text, rate, retry);
