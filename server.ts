@@ -183,7 +183,7 @@ const splitForOpenAi = (text: string, max = 4000): string[] => {
 };
 
 // Everything the app writes in Arabic is the spoken language, never the formal one
-const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, the way people in Beirut say it (for example هلق، بدي، شو، ليش، هيك، منيح، كتير، إنتو، تنين، تلاتة). Never use Modern Standard (formal) Arabic (not نعم، ماذا، لماذا، الذي، التي، سوف، جداً، أنتن; for "yes" say إيه) and never Egyptian, Iraqi or Gulf words (not دلوقتي، عايز، إزاي، شنو، أكو، هسّة، وايد, and say شي for "thing", not حاجة). Use only real words that Lebanese people say: never invent a word, and when unsure use a simpler one. This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
+const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, the way people in Beirut say it (for example هلق، بدي، شو، ليش، هيك، منيح، كتير، إنتو، تنين، تلاتة). Never use Modern Standard (formal) Arabic (not نعم، ماذا، لماذا، الذي، التي، سوف، جداً، أنتن; for "yes" say إيه) and never Egyptian, Iraqi or Gulf words (not دلوقتي، عايز، إزاي، شنو، أكو، هسّة، وايد, and say شي for "thing", not حاجة). Use only real words that Lebanese people say: never invent a word, and when unsure use a simpler one. Talk the way friends talk at home, never the way news readers, journalists, officials or textbooks do: ولا not أو, لأنو not لأن, كمان not أيضاً, صار not حدث. This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
 
 // The small model used elsewhere mixed formal, Egyptian and Iraqi words into Arabic and made words up,
 // so anything written in Arabic goes to a stronger one.
@@ -209,6 +209,59 @@ const writeArabic = async (content: any): Promise<string> => {
   }
   const msg = await anthropic.messages.create({ model: ARABIC_BACKUP, max_tokens: 8192, messages });
   return done(ARABIC_BACKUP, messageText(msg));
+};
+
+// How an Arabic script should sound, on top of the spoken words themselves.
+const ARABIC_CHAT = 'The speakers are close friends from Beirut chatting on the sofa, not presenters. Never sound like the news, a journalist, an official or a lesson: no welcoming listeners, no announcing the topic, no summing up, no formal sign-off. Start and end the way friends do. When the subject is news or an article, do not report it: tell it the way you would tell a friend what you heard, in everyday words, with your reaction. Use short sentences and the small words of real talk (يعني، طيب، عن جد، والله) without overdoing it. Higher levels get richer everyday expressions and slang, never more formal language.';
+
+// Lines of a script before the vocabulary chart, to check that a rewrite kept every one.
+const scriptLines = (script: string): number =>
+  script.split(/VOCABULARY CHART/i)[0].split('\n').filter(line => line.trim()).length;
+
+// The words a rewrite replaced, for the log.
+const changedWords = (before: string, after: string): string[] => {
+  const a = before.split(/\s+/), b = after.split(/\s+/);
+  const same = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) same[i][j] = a[i] === b[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  }
+  const changes: string[] = [];
+  let out: string[] = [], added: string[] = [], i = 0, j = 0;
+  const flush = () => {
+    if (out.length || added.length) changes.push(`${out.join(' ')} → ${added.join(' ')}`);
+    out = []; added = [];
+  };
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { flush(); i++; j++; }
+    else if (j >= b.length || (i < a.length && same[i + 1][j] >= same[i][j + 1])) out.push(a[i++]);
+    else added.push(b[j++]);
+  }
+  flush();
+  return changes;
+};
+
+// A second read of an Arabic script for anything that still sounds like the news or a book.
+const toEverydayArabic = async (script: string): Promise<string> => {
+  const started = Date.now();
+  try {
+    const msg: any = await anthropic.messages.create({
+      model: ARABIC_WRITER,
+      max_tokens: 16000,
+      output_config: { effort: 'low' },
+      messages: [{ role: 'user', content: `You are from Beirut. The script below should sound exactly like friends chatting, but parts of it may still sound like a news reader, a journalist, an official or a book. Read it word by word and change every such word, verb form, connector or sentence into what you would really say out loud to a friend. ${SPOKEN_ARABIC} Keep the meaning and the level of difficulty. Keep the same lines in the same order, the speaker names, the TITLE and DESCRIPTION labels, the English lines, and the layout of the VOCABULARY CHART with its Hebrew. Return only the whole script.\n\n${script}` }],
+    });
+    const edited = messageText(msg).trim();
+    if (msg.stop_reason !== 'end_turn' || scriptLines(edited) !== scriptLines(script) || /VOCABULARY CHART/i.test(edited) !== /VOCABULARY CHART/i.test(script)) {
+      console.warn(`Arabic second read changed the layout (${msg.stop_reason}), keeping the first draft`);
+      return script;
+    }
+    const changes = changedWords(script, edited);
+    console.log(`Arabic second read: ${changes.length} changes in ${Math.round((Date.now() - started) / 1000)}s: ${changes.slice(0, 40).join(' | ')}`);
+    return edited;
+  } catch (error: any) {
+    console.warn(`Arabic second read failed (${error?.message || error}), keeping the first draft`);
+    return script;
+  }
 };
 
 // Arabic speech (podcasts and read-aloud) with native voices
@@ -553,7 +606,7 @@ Keep the conversation natural and engaging. Do not include any stage directions 
         : language === 'french'
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in French. All dialogue, vocabulary chart, and content must be in French.'
         : language === 'arabic'
-        ? userPrompt + `\n\nIMPORTANT: Write the ENTIRE podcast script in spoken Lebanese Arabic. All dialogue, vocabulary chart, and content must be in Arabic. ${SPOKEN_ARABIC} Write the speakers' names exactly as given above, in the line labels and whenever they are mentioned. Give any invented person an Arab name, but never rename real people.`
+        ? userPrompt + `\n\nIMPORTANT: Write the ENTIRE podcast script in spoken Lebanese Arabic. All dialogue, vocabulary chart, and content must be in Arabic. ${SPOKEN_ARABIC} ${ARABIC_CHAT} Write the speakers' names exactly as given above, in the line labels and whenever they are mentioned. Give any invented person an Arab name, but never rename real people.`
         : language === 'turkish'
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in Turkish (Istanbul dialect). All dialogue, vocabulary chart, and content must be in Turkish.'
         : language === 'italian'
@@ -566,7 +619,7 @@ Keep the conversation natural and engaging. Do not include any stage directions 
 
       let fullText: string;
       if (language === 'arabic') {
-        fullText = await writeArabic(finalUserPrompt);
+        fullText = await toEverydayArabic(await writeArabic(finalUserPrompt));
       } else {
         const scriptMsg = await anthropic.messages.create({
           model: 'claude-haiku-4-5',

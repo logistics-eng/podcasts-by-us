@@ -8,6 +8,15 @@ export type ArabicEngine = 'edge' | 'azure';
 
 export class ArabicVoiceError extends Error {}
 
+// Lebanese say the ق in these everyday words as a hamza, and write them that way in chats. The voice gets
+// that spelling so it cannot say them the news way; the text on screen is not changed.
+const CHAT_SPELLING: Record<string, string> = {
+  'هلق': 'هلأ', 'هلّق': 'هلّأ', 'قديش': 'أديش', 'قدّيش': 'أدّيش', 'قهوة': 'أهوة', 'قبل': 'أبل', 'وقت': 'وأت',
+};
+const CHAT_WORDS = new RegExp(`(?<![\\p{L}\\p{M}])([وف]?(?:عال|بال|هال|ال)?)(${Object.keys(CHAT_SPELLING).join('|')})(?![\\p{L}\\p{M}])`, 'gu');
+export const spokenSpelling = (text: string): string =>
+  text.replace(CHAT_WORDS, (_, prefix: string, word: string) => prefix + CHAT_SPELLING[word]);
+
 // True when the text is mainly in Arabic script (the Arabic voices cannot read Hebrew, for example).
 export const isArabicText = (text: string): boolean => {
   const arabic = text.match(/[\u0621-\u064A]/g)?.length ?? 0;
@@ -63,6 +72,7 @@ export async function speakArabic(
   if (!/[\p{L}\p{N}]/u.test(text)) return { audio: Buffer.alloc(0), engine: 'edge' };
 
   const voice = male ? ARABIC_VOICES.male : ARABIC_VOICES.female;
+  text = spokenSpelling(text);
   try {
     return { audio: await retry(() => edgeSpeak(voice, text, rate)), engine: 'edge' };
   } catch (edgeError: any) {
