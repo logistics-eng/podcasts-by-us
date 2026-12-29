@@ -190,6 +190,8 @@ const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, the way people 
 // so anything written in Arabic goes to a stronger one.
 const ARABIC_WRITER = 'claude-opus-5-6';
 const ARABIC_BACKUP = 'claude-sonnet-4-6';
+// Reads the text in photos. The small model got Hebrew words wrong even in clear print.
+const PICTURE_READER = 'claude-sonnet-4-6';
 const messageText = (msg: any): string =>
   msg.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
 
@@ -1022,7 +1024,7 @@ Create a complete HTML worksheet. Requirements:
       content.push({ type: 'text', text: `Extract all the text from ${images.length > 1 ? `these ${images.length} images, one image after the other in the order given, leaving none out` : 'this image'} exactly as written. Return only the extracted text with no commentary, headings, or formatting changes. Preserve paragraph breaks.` });
 
       const msg = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
+        model: PICTURE_READER,
         max_tokens: 16000,
         messages: [{ role: 'user', content }],
       });
@@ -1086,7 +1088,7 @@ Create a complete HTML worksheet. Requirements:
 - Return only the prepared text, no commentary.` });
 
       const msg = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
+        model: PICTURE_READER,
         max_tokens: 4096,
         messages: [{ role: 'user', content }],
       });
@@ -1146,7 +1148,7 @@ Create a complete HTML worksheet. Requirements:
       const summary: string = (lang === 'arabic'
         ? await writeArabic(content)
         : ((await anthropic.messages.create({
-            model: 'claude-haiku-4-5',
+            model: PICTURE_READER,
             max_tokens: 1024,
             messages: [{ role: 'user', content }],
           })).content[0] as any).text).trim();
