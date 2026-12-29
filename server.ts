@@ -7,6 +7,7 @@ import OpenAI from 'openai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import dotenv from 'dotenv';
 import pg from 'pg';
+import { canSlowDown, slowDown } from './audioSpeed';
 import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speakArabic } from './arabicTts';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './src/arabicNames';
 import { buildIndex, searchIndex, type SearchIndex } from './src/librarySearch';
@@ -703,9 +704,13 @@ ${script.slice(0, 4000)}` }],
             voice: openAiVoice(gender, language) as any,
             input,
             response_format: 'mp3',
-            speed: rate,
           });
-          parts.push(Buffer.from(await resp.arrayBuffer()));
+          const spoken = Buffer.from(await resp.arrayBuffer());
+          // Slowed afterwards, not with OpenAI's speed setting: that one adds an echo
+          parts.push(rate === 1 ? spoken : await slowDown(spoken, rate).catch(error => {
+            console.error('Could not slow the speech, kept normal speed:', error?.message || error);
+            return spoken;
+          }));
         }
         return Buffer.concat(parts);
       };
@@ -1091,6 +1096,8 @@ ${Object.keys(months).length === 0 ? '<p>No usage data yet — data accumulates 
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
+  canSlowDown().then(ok => console.log(`Slower speech (ffmpeg): ${ok ? 'ready' : 'MISSING'}`));
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server running on port ${port}`);
