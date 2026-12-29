@@ -503,9 +503,12 @@ The podcast should summarize and discuss the key points of the article(s) in an 
         prompt += `\n\nPlease make sure to include these specific words or phrases: ${specificWords}.`;
       }
 
+      // The Arabic voices get through about half as many words a minute as the English ones.
+      const wordsPerMinute = language === 'arabic' ? 80 : 150;
+
       const userPrompt = `${prompt}
 
-Target Length: EXACTLY ${length} minutes of spoken audio. Write between ${length * 150} and ${length * 165} words of actual dialogue (not counting speaker labels). Do not write fewer OR more words than this range.
+Target Length: EXACTLY ${length} minutes of spoken audio. Write between ${length * wordsPerMinute} and ${length * wordsPerMinute * 1.1} words of actual dialogue (not counting speaker labels). Do not write fewer OR more words than this range.
 ${language === 'arabic' ? 'Arabic' : 'English'} Level: ${level} (CEFR).
 ${contentMode === 'roleplay' || contentMode === 'phonecall'
   ? `The script MUST be a ${contentMode === 'phonecall' ? 'phone call dialogue' : 'role play dialogue'} between ${host1} (Female) and ${host2} (Male). ${contentMode === 'phonecall' ? 'It should sound like a real phone call: natural greetings, slight informality, realistic back-and-forth. One speaker initiates the call, the other picks up.' : 'They should act out the scenario naturally and conversationally.'}`
@@ -667,13 +670,13 @@ ${transcript}`;
       try {
         const grammarMsg = await anthropic.messages.create({
           model: 'claude-sonnet-4-6',
-          max_tokens: 2048,
+          max_tokens: 4096,
           temperature: 0.3,
           messages: [{ role: 'user', content: grammarPrompt }],
         });
-        const grammarText = (grammarMsg.content[0] as { type: string; text: string }).text.trim()
-          .replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-        grammarTips = JSON.parse(grammarText);
+        const reply = (grammarMsg.content[0] as { type: string; text: string }).text;
+        // The model sometimes writes a sentence before or after the JSON, so take just the array.
+        grammarTips = JSON.parse(reply.slice(reply.search(/\[\s*\{/), reply.lastIndexOf(']') + 1));
       } catch (grammarErr: any) {
         console.error('Grammar tips generation failed:', grammarErr?.message || grammarErr);
         grammarTips = [];
