@@ -33,7 +33,8 @@ export const isHebrewText = (text: string, around = false): boolean => {
   const words = text.split(/\s+/);
   const hebrew = words.filter(w => /[א-ת]/.test(w)).length;
   const other = words.filter(w => !/[א-ת]/.test(w) && /[A-Za-zÀ-ÖØ-öø-ÿ\u0621-\u064A]/.test(w)).length;
-  return hebrew || other ? hebrew >= other : around;
+  // Inside a Hebrew script a line may be heavy with English names and is still Hebrew.
+  return hebrew || other ? hebrew > 0 && hebrew * (around ? 3 : 1) >= other : around;
 };
 
 const escapeXml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
