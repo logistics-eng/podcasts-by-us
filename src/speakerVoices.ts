@@ -40,9 +40,14 @@ const spokenLines = (script: string): string[] => {
   return lines;
 };
 
+// Arabic sentence openers before a colon ("أنا بقول:") are speech, not a speaker's name.
+const NOT_A_NAME = /^(أنا|يعني|بس|هلق|وهلق|مثلا|السؤال|والسؤال)(\s|$)/;
+
 const labelOf = (line: string): { label: string; text: string } | null => {
   const m = line.match(LABEL);
-  return m && m[1].split(/\s+/).length <= 4 ? { label: m[1], text: m[2].replace(/^\*\*\s*/, '') } : null;
+  return m && m[1].split(/\s+/).length <= 4 && !NOT_A_NAME.test(speakerKey(m[1]))
+    ? { label: m[1], text: m[2].replace(/^\*\*\s*/, '') }
+    : null;
 };
 
 // The names before the colons, each once.

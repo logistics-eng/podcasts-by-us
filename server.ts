@@ -134,6 +134,8 @@ const COST = {
   'claude-haiku-4-5-out': 4.00  / 1_000_000,
   'claude-sonnet-4-6-in': 3.00  / 1_000_000,
   'claude-sonnet-4-6-out':15.00 / 1_000_000,
+  'claude-opus-5-6-in':   4.00  / 1_000_000,
+  'claude-opus-5-6-out':  20.00 / 1_000_000,
   'openai-tts-1':         15.00 / 1_000_000, // per character
 };
 async function logUsage(provider: string, model: string, inputUnits: number, outputUnits: number, note?: string) {
@@ -181,7 +183,33 @@ const splitForOpenAi = (text: string, max = 4000): string[] => {
 };
 
 // Everything the app writes in Arabic is the spoken language, never the formal one
-const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, written the way people say it (for example هلق، بدي، شو، ليش، هيك، منيح، تنين، تلاتة), never Modern Standard (formal) Arabic (for "yes" say إيه, not نعم). This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
+const SPOKEN_ARABIC = 'Use only everyday spoken Lebanese Arabic, the way people in Beirut say it (for example هلق، بدي، شو، ليش، هيك، منيح، كتير، إنتو، تنين، تلاتة). Never use Modern Standard (formal) Arabic (not نعم، ماذا، لماذا، الذي، التي، سوف، جداً، أنتن; for "yes" say إيه) and never Egyptian, Iraqi or Gulf words (not دلوقتي، عايز، إزاي، شنو، أكو، هسّة، وايد, and say شي for "thing", not حاجة). Use only real words that Lebanese people say: never invent a word, and when unsure use a simpler one. This covers every Arabic word you write: titles, dialogue, vocabulary, explanations and examples. Write numbers and years as spoken Lebanese words, not digits.';
+
+// The small model used elsewhere mixed formal, Egyptian and Iraqi words into Arabic and made words up,
+// so anything written in Arabic goes to a stronger one.
+const ARABIC_WRITER = 'claude-opus-5-6';
+const ARABIC_BACKUP = 'claude-sonnet-4-6';
+const messageText = (msg: any): string =>
+  msg.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+
+const writeArabic = async (content: any): Promise<string> => {
+  const messages = [{ role: 'user', content }];
+  const started = Date.now();
+  const done = (model: string, text: string) => {
+    console.log(`Arabic text written by ${model} in ${Math.round((Date.now() - started) / 1000)}s`);
+    return text;
+  };
+  try {
+    const msg: any = await anthropic.messages.create({ model: ARABIC_WRITER, max_tokens: 16000, output_config: { effort: 'medium' }, messages });
+    const text = messageText(msg);
+    if (msg.stop_reason === 'end_turn' && text.trim()) return done(ARABIC_WRITER, text);
+    console.warn(`Arabic writer stopped early (${msg.stop_reason}), using ${ARABIC_BACKUP}`);
+  } catch (error: any) {
+    console.warn(`Arabic writer failed (${error?.message || error}), using ${ARABIC_BACKUP}`);
+  }
+  const msg = await anthropic.messages.create({ model: ARABIC_BACKUP, max_tokens: 8192, messages });
+  return done(ARABIC_BACKUP, messageText(msg));
+};
 
 // Arabic speech (podcasts and read-aloud) with native voices
 const arabicAudio = async (text: string, male: boolean, rate: number, engines: Set<ArabicEngine>): Promise<Buffer> => {
@@ -478,7 +506,7 @@ The podcast should summarize and discuss the key points of the article(s) in an 
       const userPrompt = `${prompt}
 
 Target Length: EXACTLY ${length} minutes of spoken audio. Write between ${length * 150} and ${length * 165} words of actual dialogue (not counting speaker labels). Do not write fewer OR more words than this range.
-English Level: ${level} (CEFR).
+${language === 'arabic' ? 'Arabic' : 'English'} Level: ${level} (CEFR).
 ${contentMode === 'roleplay' || contentMode === 'phonecall'
   ? `The script MUST be a ${contentMode === 'phonecall' ? 'phone call dialogue' : 'role play dialogue'} between ${host1} (Female) and ${host2} (Male). ${contentMode === 'phonecall' ? 'It should sound like a real phone call: natural greetings, slight informality, realistic back-and-forth. One speaker initiates the call, the other picks up.' : 'They should act out the scenario naturally and conversationally.'}`
   : hostCount === 'two'
@@ -533,13 +561,18 @@ Keep the conversation natural and engaging. Do not include any stage directions 
         ? userPrompt + '\n\nIMPORTANT: Write the ENTIRE podcast script in Hebrew. All dialogue, vocabulary chart, and content must be in Hebrew.'
         : userPrompt;
 
-      const scriptMsg = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
-        max_tokens: 4096,
-        temperature: 0.7,
-        messages: [{ role: 'user', content: finalUserPrompt }],
-      });
-      const fullText = (scriptMsg.content[0] as { type: string; text: string }).text || '';
+      let fullText: string;
+      if (language === 'arabic') {
+        fullText = await writeArabic(finalUserPrompt);
+      } else {
+        const scriptMsg = await anthropic.messages.create({
+          model: 'claude-haiku-4-5',
+          max_tokens: 4096,
+          temperature: 0.7,
+          messages: [{ role: 'user', content: finalUserPrompt }],
+        });
+        fullText = (scriptMsg.content[0] as { type: string; text: string }).text || '';
+      }
 
       // Extract publication/source name from article content (only for article-based, non-roleplay podcasts)
       let sourceName = '';
@@ -796,13 +829,13 @@ Create a complete HTML worksheet. Requirements:
 - Include a visible "🖨️ הדפס / Save as PDF" button at the top styled in blue that calls window.print()
 - Return ONLY the complete HTML document, nothing else. Start with <!DOCTYPE html>`;
 
-      const response = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
-        max_tokens: 8192,
-        messages: [{ role: 'user', content: prompt }],
-      });
-
-      let html = (response.content[0] as any).text;
+      let html: string = language === 'arabic'
+        ? await writeArabic(prompt)
+        : ((await anthropic.messages.create({
+            model: 'claude-haiku-4-5',
+            max_tokens: 8192,
+            messages: [{ role: 'user', content: prompt }],
+          })).content[0] as any).text;
       const doctypeIdx = html.indexOf('<!DOCTYPE');
       if (doctypeIdx > 0) html = html.substring(doctypeIdx);
       res.json({ html });
@@ -1013,12 +1046,13 @@ Create a complete HTML worksheet. Requirements:
       }));
       content.push({ type: 'text', text: `Read all the text in ${images.length > 1 ? 'these images' : 'this image'} and write a clear, concise summary in ${langName} suitable for a student. Structure it as 3–5 key points using simple language. Start directly with the key points — no preamble. Write in ${langName} only.${lang === 'arabic' ? ` ${SPOKEN_ARABIC}` : ''}` });
 
-      const msg = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
-        max_tokens: 1024,
-        messages: [{ role: 'user', content }],
-      });
-      const summary = (msg.content[0] as any).text.trim();
+      const summary: string = (lang === 'arabic'
+        ? await writeArabic(content)
+        : ((await anthropic.messages.create({
+            model: 'claude-haiku-4-5',
+            max_tokens: 1024,
+            messages: [{ role: 'user', content }],
+          })).content[0] as any).text).trim();
       if (!summary) return res.status(422).json({ error: 'Could not summarize the image content.' });
 
       const audioBuffer = await readAloudTts(summary, lang);
