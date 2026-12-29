@@ -12,6 +12,7 @@ import { ARABIC_VOICES, type ArabicEngine, ArabicVoiceError, isArabicText, speak
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './src/arabicNames';
 import { buildIndex, searchIndex, type SearchIndex } from './src/librarySearch';
 import { dialogueOnly } from './src/transcriptParse';
+import { MAX_PICTURES } from './src/pictures';
 import { type Gender, type Guess, isDialogue, resolveGenders, speakerKey, speakerLabels, toVoiceTurns } from './src/speakerVoices';
 
 dotenv.config({ path: '.env.local' });
@@ -976,24 +977,32 @@ Create a complete HTML worksheet. Requirements:
     }
   });
 
+  // Picture(s) → the text in them, in order
   app.post('/api/extract-image-text', async (req, res) => {
     try {
-      const { imageBase64, mediaType } = req.body as { imageBase64: string; mediaType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp' };
+      const { images: imagesRaw, imageBase64, mediaType } = req.body as {
+        images?: { imageBase64: string; mediaType: string }[];
+        imageBase64?: string; mediaType?: string; // one picture, as sent by an app not yet reloaded
+      };
+      const images = imagesRaw?.length ? imagesRaw : (imageBase64 ? [{ imageBase64, mediaType: mediaType || 'image/jpeg' }] : []);
+      if (!images.length) return res.status(400).json({ error: 'No images provided.' });
+      if (images.length > MAX_PICTURES) return res.status(400).json({ error: `Please send up to ${MAX_PICTURES} photos.` });
+
+      const content: any[] = images.map(img => ({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.imageBase64 } }));
+      content.push({ type: 'text', text: `Extract all the text from ${images.length > 1 ? `these ${images.length} images, one image after the other in the order given, leaving none out` : 'this image'} exactly as written. Return only the extracted text with no commentary, headings, or formatting changes. Preserve paragraph breaks.` });
+
       const msg = await anthropic.messages.create({
         model: 'claude-haiku-4-5',
-        max_tokens: 4096,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: imageBase64 } },
-            { type: 'text', text: 'Extract all the text from this image exactly as written. Return only the extracted text with no commentary, headings, or formatting changes. Preserve paragraph breaks.' },
-          ],
-        }],
+        max_tokens: 16000,
+        messages: [{ role: 'user', content }],
       });
+      if (msg.stop_reason === 'max_tokens') return res.status(422).json({ error: 'There is too much text in these photos. Please use fewer at a time.' });
       const text = (msg.content[0] as any).text.trim();
+      console.log(`Text from pictures: ${images.length} picture(s), ${text.length} chars`);
       res.json({ text });
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      console.error('extract-image-text error:', error.message);
+      res.status(500).json({ error: 'Could not read the photos. Please try again.' });
     }
   });
 

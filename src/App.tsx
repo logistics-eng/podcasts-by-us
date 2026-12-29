@@ -32,6 +32,7 @@ import Transcript from './Transcript';
 import ShareSheet from './ShareSheet';
 import { ARABIC_FEMALE_NAMES, ARABIC_MALE_NAMES } from './arabicNames';
 import { speakerKey, speakerLabels } from './speakerVoices';
+import { MAX_PICTURES, type Picture, readPicture } from './pictures';
 import { dialogueOnly, toShareText } from './transcriptParse';
 import type { SearchHit } from './librarySearch';
 
@@ -1933,7 +1934,8 @@ export default function App() {
   const [readAloudAudio, setReadAloudAudio] = useState('');
   const [isReadingAloud, setIsReadingAloud] = useState(false);
   const [readAloudOpen, setReadAloudOpen] = useState(false);
-  const [readAloudImages, setReadAloudImages] = useState<{imageBase64: string; mediaType: string; name: string}[]>([]);
+  const [readAloudImages, setReadAloudImages] = useState<Picture[]>([]);
+  const [podcastPictures, setPodcastPictures] = useState<Picture[]>([]);
   const [summaryText, setSummaryText] = useState('');
   const [summaryAudio, setSummaryAudio] = useState('');
   const [isSummarizing, setIsSummarizing] = useState(false);
@@ -2690,6 +2692,43 @@ export default function App() {
       if (data.transliterated) { setTransliteratedTranscript(data.transliterated); setShowTransliteration(true); }
     } catch (e) { alert('Failed to transliterate'); }
     finally { setIsTransliterating(false); }
+  };
+
+  // The new pictures that still fit under the limit, ready to send.
+  const addPictures = async (files: File[], have: number): Promise<Picture[]> => {
+    if (files.length > MAX_PICTURES - have) alert(`You can add up to ${MAX_PICTURES} photos. The extra ones were left out.`);
+    try {
+      return await Promise.all(files.slice(0, MAX_PICTURES - have).map(readPicture));
+    } catch {
+      alert('Could not open one of the photos. Please try again.');
+      return [];
+    }
+  };
+
+  // Reads the pictures, in order, into the article box so a podcast can be made from them.
+  const textFromPictures = async (pictures: Picture[]): Promise<boolean> => {
+    setIsExtractingImage(true);
+    try {
+      const res = await fetch('/api/extract-image-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ images: pictures.map(({ imageBase64, mediaType }) => ({ imageBase64, mediaType })) }),
+      });
+      const data = await res.json();
+      if (!data.text) {
+        alert(data.error || 'Could not extract text from the photos. Please try clearer ones.');
+        return false;
+      }
+      setArticleText(data.text);
+      setSourceType('article');
+      setArticleSourceType('text');
+      return true;
+    } catch {
+      alert('Failed to process the photos. Please try again.');
+      return false;
+    } finally {
+      setIsExtractingImage(false);
+    }
   };
 
   const handleGenerate = async (articleTextOverride?: string) => {
@@ -4454,16 +4493,10 @@ export default function App() {
                               className="hidden"
                               disabled={isReadingAloud || isSummarizing}
                               onChange={async (e) => {
-                                const files = Array.from(e.target.files || []);
-                                if (!files.length) return;
-                                const newImgs = await Promise.all(files.map(file => new Promise<{imageBase64: string; mediaType: string; name: string}>((resolve, reject) => {
-                                  const reader = new FileReader();
-                                  reader.onload = () => resolve({ imageBase64: (reader.result as string).split(',')[1], mediaType: file.type, name: file.name });
-                                  reader.onerror = reject;
-                                  reader.readAsDataURL(file);
-                                })));
-                                setReadAloudImages(imgs => [...imgs, ...newImgs]);
-                                e.target.value = '';
+                                const input = e.target;
+                                const newImgs = await addPictures(Array.from(input.files || []), readAloudImages.length);
+                                input.value = '';
+                                setReadAloudImages(imgs => [...imgs, ...newImgs].slice(0, MAX_PICTURES));
                               }}
                             />
                           </label>
@@ -4521,22 +4554,8 @@ export default function App() {
                                 onClick={async () => {
                                   setIsReadingAloud(true);
                                   setSummaryText(''); setSummaryAudio('');
-                                  try {
-                                    const res = await fetch('/api/extract-image-text', {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({ imageBase64: readAloudImages[0].imageBase64, mediaType: readAloudImages[0].mediaType }),
-                                    });
-                                    const data = await res.json();
-                                    if (data.text) {
-                                      setArticleText(data.text);
-                                      setSourceType('article');
-                                      setArticleSourceType('text');
-                                      setReadAloudOpen(false);
-                                    } else alert(data.error || 'Could not extract text from image.');
-                                  } catch {
-                                    alert(language === 'english' || language === 'italian' ? 'Error processing image. Please try again.' : 'שגיאה בעיבוד התמונה. נסה שוב.');
-                                  } finally { setIsReadingAloud(false); }
+                                  if (await textFromPictures(readAloudImages)) setReadAloudOpen(false);
+                                  setIsReadingAloud(false);
                                 }}
                                 disabled={isReadingAloud || isSummarizing}
                                 className="w-full py-3 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center justify-center gap-1"
@@ -4631,42 +4650,37 @@ export default function App() {
                       </div>
                       {articleSourceType === 'image' ? (
                         <div className="space-y-3">
-                          <label className="text-sm font-bold text-gray-800">Upload a photo of text</label>
-                          <label className={`flex flex-col items-center justify-center gap-2 w-full py-8 rounded-xl border-2 border-dashed cursor-pointer transition-all ${isExtractingImage ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 hover:border-indigo-300 hover:bg-indigo-50/50'}`}>
-                            <span className="text-2xl">{isExtractingImage ? '⏳' : '📷'}</span>
-                            <span className="text-xs font-bold text-gray-500">{isExtractingImage ? 'Extracting text…' : 'Tap to upload image'}</span>
-                            <span className="text-[10px] text-gray-400">JPG, PNG, WEBP</span>
-                            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" disabled={isExtractingImage} onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              setIsExtractingImage(true);
-                              try {
-                                const reader = new FileReader();
-                                const base64 = await new Promise<string>((resolve, reject) => {
-                                  reader.onload = () => resolve((reader.result as string).split(',')[1]);
-                                  reader.onerror = reject;
-                                  reader.readAsDataURL(file);
-                                });
-                                const res = await fetch('/api/extract-image-text', {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ imageBase64: base64, mediaType: file.type }),
-                                });
-                                const data = await res.json();
-                                if (data.text) {
-                                  setArticleText(data.text);
-                                  setArticleSourceType('text');
-                                } else {
-                                  alert('Could not extract text from image. Please try a clearer photo.');
-                                }
-                              } catch {
-                                alert('Failed to process image. Please try again.');
-                              } finally {
-                                setIsExtractingImage(false);
-                              }
-                            }} />
-                          </label>
-                          <p className="text-[10px] text-gray-400 italic px-1">The text will be extracted automatically and you can edit it before generating.</p>
+                          <label className="text-sm font-bold text-gray-800">Upload photos of text (up to {MAX_PICTURES})</label>
+                          {podcastPictures.length > 0 && (
+                            <div className="grid grid-cols-3 gap-2">
+                              {podcastPictures.map((picture, i) => (
+                                <div key={i} className="relative rounded-xl overflow-hidden border border-gray-200">
+                                  <img src={picture.preview} alt={picture.name} className="w-full h-24 object-cover" />
+                                  <span className="absolute left-1 top-1 rounded-full bg-indigo-600 text-white text-[10px] font-bold w-5 h-5 flex items-center justify-center">{i + 1}</span>
+                                  <button type="button" aria-label={`Remove photo ${i + 1}`} disabled={isExtractingImage} onClick={() => setPodcastPictures(list => list.filter((_, j) => j !== i))} className="absolute right-1 top-1 rounded-full bg-white/90 text-gray-600 text-xs font-bold w-7 h-7 flex items-center justify-center">✕</button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {podcastPictures.length < MAX_PICTURES && (
+                            <label className={`flex flex-col items-center justify-center gap-2 w-full ${podcastPictures.length ? 'py-4' : 'py-8'} rounded-xl border-2 border-dashed cursor-pointer transition-all ${isExtractingImage ? 'border-indigo-300 bg-indigo-50 pointer-events-none' : 'border-gray-200 hover:border-indigo-300 hover:bg-indigo-50/50'}`}>
+                              <span className="text-2xl">📷</span>
+                              <span className="text-xs font-bold text-gray-500">{podcastPictures.length ? '+ Add more photos' : 'Tap to upload photos'}</span>
+                              <span className="text-[10px] text-gray-400">JPG, PNG, WEBP</span>
+                              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple className="hidden" disabled={isExtractingImage} onChange={async (e) => {
+                                const input = e.target;
+                                const added = await addPictures(Array.from(input.files || []), podcastPictures.length);
+                                input.value = '';
+                                setPodcastPictures(list => [...list, ...added].slice(0, MAX_PICTURES));
+                              }} />
+                            </label>
+                          )}
+                          {podcastPictures.length > 0 && (
+                            <button type="button" disabled={isExtractingImage} onClick={async () => { if (await textFromPictures(podcastPictures)) setPodcastPictures([]); }} className="w-full py-3 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700 disabled:opacity-50 transition-all">
+                              {isExtractingImage ? '⏳ Extracting text…' : podcastPictures.length === 1 ? 'Get the text from 1 photo' : `Get the text from ${podcastPictures.length} photos`}
+                            </button>
+                          )}
+                          <p className="text-[10px] text-gray-400 italic px-1">The photos are read in the order shown. You can edit the text before generating.</p>
                         </div>
                       ) : articleSourceType === 'text' ? (
                         <div className="space-y-4">
